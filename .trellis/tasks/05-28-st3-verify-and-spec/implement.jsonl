@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "ST3 增补「桌面拖拽配置 Checklist」的目标文件——升级 Flutter SDK 后必跑的 clean rebuild 步骤、macOS Info.plist/entitlements、Windows/Linux runner 注意事项都写在这里"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "若 ST2 改了 ImageDropZone 的挂载契约（挂载层级、sessionKind 传递方式），ST3 必须同步更新这里的 ImageDropZone 例子段落"}
+{"file": ".trellis/tasks/05-28-desktop-drag-drop-import/prd.md", "reason": "父任务 AC 矩阵：ST3 的验证目标完全对应这里的 AC1~AC6"}
+{"file": ".trellis/tasks/05-28-st2-implement-desktop-drop-fix/prd.md", "reason": "ST2 回填的 ## Decision 节决定了 ST3 验证矩阵的实际形状（是否需要 native 回归、是否需要新增 widget 测试）"}

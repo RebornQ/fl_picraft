@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "诊断输出文档需要符合项目质量基线——不要留 print 残留、临时 POC 文件不要污染 lib/，对应 quality-guidelines 的清理章节"}
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "诊断阶段如发现需要锁定/降级 super_drag_and_drop 或调整 native build 步骤时，要符合该 spec 的依赖管理规则"}

@@ -31,8 +31,8 @@ work. Do not silently swap to alternatives.
 | Domain | Use | Avoid | Why |
 |---|---|---|---|
 | Save to mobile gallery | `gal` | `image_gallery_saver` | `image_gallery_saver` is unmaintained; `gal` ships current null-safety and Android 14 scoped storage support |
-| Drag-and-drop (desktop + mobile + web) | `super_drag_and_drop` | `desktop_drop` | `super_drag_and_drop` covers all six platforms with one API; `desktop_drop` only handles desktop |
-| Clipboard image paste | `super_clipboard` | `clipboard` (string-only) | Paste flow needs binary image read; pairs cleanly with `super_drag_and_drop` (shared native side) |
+| Desktop drag-and-drop | `desktop_drop` | `super_drag_and_drop` | `super_drag_and_drop`/irondash crashes on macOS 26 Tahoe (see "Desktop drag-drop uses `desktop_drop`" below). `desktop_drop` is independent native. Mobile has no desktop-drag semantics; web drag is out of MVP scope |
+| Clipboard image paste | `super_clipboard` | `clipboard` (string-only) | Paste flow needs binary image read. NOTE: still on `super_native_extensions`/irondash — watch for the same macOS 26 crash as drag (see below) |
 | State management | `flutter_riverpod` ^2.x | `riverpod` 3.x | 3.x is published but transitive constraints in `share_plus` / `super_clipboard` keep us on 2.x — see "Lock Riverpod to 2.x" below |
 | File pick + desktop save dialog | `file_picker` (desktop only for save) | `file_selector` | `file_picker` exposes `saveFile()` on macOS / Windows / Linux. **Web is NOT supported** — see "Web blob download" below |
 | Web file download | `package:web` Blob + anchor (conditional import) | `file_picker.saveFile()` on web | `file_picker` 8.3.x lacks a web `saveFile` impl — calling it on web silently returns null. Use a `package:web` adapter behind a conditional import. |
@@ -42,6 +42,47 @@ work. Do not silently swap to alternatives.
 > When `pub outdated` reports a newer-major version, **read the transitive
 > graph first**. Upgrading one major often forces a cascade — leave the
 > resolved set alone unless every co-dependent package has aligned.
+
+### Convention: Desktop drag-drop uses `desktop_drop`, not `super_drag_and_drop`
+
+**What**: Desktop file drag-drop import is implemented with `desktop_drop`.
+Do NOT reintroduce `super_drag_and_drop` for drag-drop (the approved-packages
+table above was reversed on 2026-05-29 for this reason).
+
+**Why**: `super_drag_and_drop`'s native layer
+(`super_native_extensions` → `irondash_engine_context` 0.5.5) crashes on
+**macOS 26 Tahoe**. Mounting a `DropRegion` calls irondash's `getFlutterView`,
+whose **weak** FlutterView reference is reclaimed by Tahoe's more-aggressive
+ARC → `objc_loadWeakRetained` dereferences nil → `EXC_BAD_ACCESS at 0x8`. In
+the app the drop target silently fails to register (cursor never changes,
+`onDropOver` never fires); a bare DropRegion crashes outright on launch.
+Upstream `superlistapp/super_native_extensions#545` documents this exact crash
+but was closed unfixed, and both that repo and `irondash/irondash` have been
+dormant since 2025-06 — there is no fixed release to upgrade to.
+`desktop_drop` holds the `FlutterViewController` via the plugin registrar (a
+strong ref), sidestepping the weak-ref path entirely.
+
+**How to apply**:
+- `DropTarget` (desktop_drop) replaces `DropRegion`. desktop_drop accepts ALL
+  files at the native layer — do the image-type filtering in Dart
+  (`DragDropDataSource.containsAcceptableImage`, by extension).
+- **Gate `DropTarget.enable` on `TickerMode.of(context)`.** desktop_drop uses a
+  broadcast model — every mounted, in-bounds `DropTarget` receives
+  `onDragDone` (not a hit-test winner). Both editors stay mounted in
+  `StatefulShellRoute.indexedStack`, so without the gate one drop imports into
+  BOTH stitch and grid (cross-mode leak). go_router wraps inactive branches in
+  `TickerMode(enabled: false)` (verified in go_router 14.x
+  `route.dart` `_IndexedStackedRouteBranchContainer`), so this makes only the
+  on-screen editor's target live.
+- macOS sandbox: read Finder-dropped bytes inside
+  `DesktopDrop.instance.startAccessingSecurityScopedResource(bookmark: item.extraAppleBookmark)`
+  with the matching `stop…` in a `finally`; skip the call when the bookmark is
+  null/empty (Windows/Linux/web). The existing
+  `com.apple.security.files.user-selected.read-write` entitlement already
+  authorizes it — no Info.plist `CFBundleDocumentTypes` needed.
+- `super_clipboard` (paste) still rides super_native_extensions/irondash. It
+  has not crashed in testing, but if paste starts failing on macOS 26 the same
+  root cause applies — consider a `super_clipboard`-free paste path then.
 
 ### Convention: `riverpod_annotation` belongs in `dependencies:`, not `dev_dependencies:`
 
@@ -74,8 +115,8 @@ dev_dependencies:
 ### Convention: Lock Riverpod to 2.x for now
 
 **What**: Keep `flutter_riverpod` and `riverpod_annotation` on `^2.6.x` until
-the rest of the dependency graph (notably `share_plus`, `super_clipboard`,
-`super_drag_and_drop`) supports Riverpod 3.x.
+the rest of the dependency graph (notably `share_plus`, `super_clipboard`)
+supports Riverpod 3.x.
 
 **Why**: Mixed 2.x / 3.x in the same graph causes provider-identity
 mismatches (a 2.x `Ref` is not assignable to a 3.x `Ref`). The error surfaces
@@ -1155,7 +1196,7 @@ runner directory.
 
 | Platform | Manifest edits | Verification |
 |----------|----------------|--------------|
-| Windows | None for manifests; for new native sources see "Desktop runners" above | `flutter build windows` succeeds; `super_drag_and_drop` plugin appears in `windows/flutter/generated_plugins.cmake` |
+| Windows | None for manifests; for new native sources see "Desktop runners" above | `flutter build windows` succeeds; `desktop_drop` plugin appears in `windows/flutter/generated_plugins.cmake` |
 | Linux | None for manifests; for new native sources see "Desktop runners" above | `flutter build linux` succeeds; same plugin check |
 | Web | Optional Inter font preload in `web/index.html` | `flutter build web` succeeds; `image_picker` web fallback works |
 

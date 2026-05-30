@@ -16,9 +16,10 @@ final imageImportRepositoryProvider = Provider<ImageImportRepository>((ref) {
 });
 
 /// DI provider for the drag-drop helper. Kept separate from the
-/// repository because the drag-drop widget needs the helper directly to
-/// read out [DataFormat]s for `DropRegion(formats:)` — surfacing it as a
-/// provider keeps the widget free of concrete-class imports.
+/// repository because the `desktop_drop` [DropTarget] widget delegates
+/// byte extraction (`containsAcceptableImage` / `extractDroppedImages`)
+/// to this helper — surfacing it as a provider keeps the widget free of
+/// concrete-class imports and lets tests override it.
 final dragDropDataSourceProvider = Provider<DragDropDataSource>((ref) {
   return const DragDropDataSource();
 });

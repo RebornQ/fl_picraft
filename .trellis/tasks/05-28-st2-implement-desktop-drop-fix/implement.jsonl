@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "ImageDropZone 现有契约——若 ST2 修改了挂载层级或 widget 结构，必须与此 spec 保持一致；若契约要变，要在 ST3 同步更新 spec"}
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "若 ST2 涉及 native build 调整（Podfile、Info.plist、CMakeLists、entitlements）或锁定/升级 super_drag_and_drop 版本，需要严格遵守该 spec 的依赖与平台变更规则"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "sessionKind family controller 的接入约定——若 ST2 把 DropRegion 提到 AppShell/MaterialApp.builder 层并通过 route inspection 分发 sessionKind，要与 family provider 的使用约定一致"}
+{"file": ".trellis/tasks/05-28-desktop-drag-drop-import/prd.md", "reason": "父任务 PRD：AC、out of scope、不引入新拖拽库的硬约束；ST2 不能越权"}
+{"file": ".trellis/tasks/05-28-st1-diagnose-desktop-drop/research/diagnosis.md", "reason": "ST1 输出的根因报告，ST2 实施分支选择和文件级改动列表完全基于此"}

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "ST2 提交前必须满足 lint、format、test 的质量基线；临时 debug 残留必须清理"}
+{"file": ".trellis/spec/frontend/error-handling.md", "reason": "拖拽失败路径（extract 失败、文件读不到）必须遵守现有 AsyncError 上抛 + SnackBar 的错误处理约定"}
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "ST2 触及 native 配置（entitlements/Info.plist/CMake）时，必须按 spec 检查跨平台一致性"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "保证 ImageDropZone 修改后仍符合 sessionKind 必填、HitTestBehavior 默认值等已有约定"}

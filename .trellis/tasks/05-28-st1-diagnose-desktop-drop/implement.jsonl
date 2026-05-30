@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "super_drag_and_drop 在依赖矩阵和桌面平台清单中被明确锚定为唯一首选拖拽库，诊断时需要知道 macOS/Windows/Linux 的平台原生配置门槛与已记录的注意事项"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "现存的 ImageDropZone 章节就是诊断的基准——例子代码、sessionKind 约定、hit-test 行为；偏离这个例子的实现都需要在 diagnosis 中标记"}
+{"file": ".trellis/tasks/05-28-desktop-drag-drop-import/prd.md", "reason": "父任务 PRD：已收敛的需求、症状（光标都不变）、AC、决策路径 A、out of scope；ST1 诊断必须以此为锚"}

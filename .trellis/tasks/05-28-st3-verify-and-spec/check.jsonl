@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "ST3 是 task 关单前最后一道关：必须确认 lint/format/test 全绿、临时 debug 残留已清理、commit message 符合规范"}
+{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "ST3 新增/修改的桌面拖拽 checklist 段落本身必须符合该 spec 的写作风格与结构"}

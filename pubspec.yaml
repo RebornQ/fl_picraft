@@ -59,10 +59,21 @@ dependencies:
   # Cross-platform file selection (desktop / web fallback + save dialog).
   file_picker: ^8.1.4
 
-  # Cross-platform drag-and-drop (preferred over desktop_drop per PRD).
-  super_drag_and_drop: ^0.9.0
+  # Desktop drag-and-drop (macOS / Windows / Linux). Replaced
+  # `super_drag_and_drop` after diagnosing that its underlying
+  # `irondash_engine_context` 0.5.5 crashes on macOS 26 Tahoe
+  # (`EXC_BAD_ACCESS` in `getFlutterView:` via a dangling weak
+  # FlutterView reference — upstream
+  # `superlistapp/super_native_extensions#545`, unfixed + repo stale).
+  # `desktop_drop` ships an independent native implementation that holds
+  # a strong FlutterViewController reference and never routes through
+  # irondash's weak `getFlutterView`. See
+  # `.trellis/tasks/05-28-st1-diagnose-desktop-drop/research/diagnosis.md`.
+  desktop_drop: ^0.7.1
 
-  # Cross-platform clipboard image paste support.
+  # Cross-platform clipboard image paste support. Still pulls in
+  # super_native_extensions transitively (expected) — only the drag-drop
+  # surface migrated off the super_* stack; clipboard paste is unchanged.
   super_clipboard: ^0.9.0
 
   # Drag-to-reorder list of imported images.
