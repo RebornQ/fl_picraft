@@ -1,0 +1,30 @@
+{
+  "id": "desktop-drag-drop-import",
+  "name": "desktop-drag-drop-import",
+  "title": "桌面端拖拽导入图片",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "Reborn",
+  "assignee": "Reborn",
+  "createdAt": "2026-05-28",
+  "completedAt": "2026-06-05",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-28-st1-diagnose-desktop-drop",
+    "05-28-st2-implement-desktop-drop-fix",
+    "05-28-st3-verify-and-spec"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
