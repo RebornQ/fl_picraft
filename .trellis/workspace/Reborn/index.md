@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 69
-- **Last Active**: 2026-05-28
+- **Total Sessions**: 70
+- **Last Active**: 2026-06-05
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~342 | Active |
+| `journal-2.md` | ~375 | Active |
 | `journal-1.md` | ~1997 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 70 | 2026-06-05 | 桌面拖拽修复：换 desktop_drop 绕过 irondash macOS 26 Tahoe 崩溃 | `0437d2e` | `main` |
 | 69 | 2026-05-28 | Block save CTA until export preview ready + MD3 disabled tokens | `c9ab52d` | `main` |
 | 68 | 2026-05-27 | compact long-stitch: auto-expand inline params panel on first image add | `a6f0421`, `436286f` | `main` |
 | 67 | 2026-05-27 | 移动端拼图入口收纳到二级页面 | `03e9677`, `9de3eb5`, `9583992` | `main` |

@@ -340,3 +340,36 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 ### Next Steps
 
 - None - task complete
+
+
+## Session 70: 桌面拖拽修复：换 desktop_drop 绕过 irondash macOS 26 Tahoe 崩溃
+
+**Date**: 2026-06-05
+**Task**: 桌面拖拽修复：换 desktop_drop 绕过 irondash macOS 26 Tahoe 崩溃
+**Branch**: `main`
+
+### Summary
+
+桌面端拖拽导入不生效。诊断历程：先假设 macOS xcconfig 缺 include Pods-Runner，经 A/B 实验(隔离 DerivedData)证伪——Flutter-Debug.xcconfig 早已 include，CocoaPods 集成一直正常；建 minimal DropRegion POC 真机启动即闪退，解析崩溃报告锁定根因：super_drag_and_drop 的 irondash_engine_context 0.5.5 在 macOS 26 Tahoe 上注册 DropRegion 时, getFlutterView 的 weak FlutterView 引用被 ARC 回收, objc_loadWeakRetained 解引用 nil → EXC_BAD_ACCESS(0x8)；主 app 同路径静默失败致 onDropOver 永不触发(光标不变)。上游 superlistapp/super_native_extensions#545 已知此崩溃但未修复, 两仓库 2025-06 停更。方案：改用 desktop_drop 0.7.1(独立 native, 强引用 FlutterViewController)。关键点：DropTarget enable 门控在 TickerMode.of(context) 上, 防 StatefulShellRoute.indexedStack 下双 DropTarget 广播导致跨编辑器串扰(R3)；macOS security-scoped bookmark 读取 Finder 拖入文件；图片类型过滤移到 Dart 层；保留 super_clipboard。flutter analyze clean, 645 测试通过, 新增 datasource 单测 x9。待用户: macOS 真机最终确认 + Windows/Linux floor 自测(AC6)。教训：配置层无验证不盲改, A/B + 崩溃堆栈定因果。
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0437d2e` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
