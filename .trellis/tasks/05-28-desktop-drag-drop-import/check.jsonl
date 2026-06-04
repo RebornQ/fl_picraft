@@ -1,2 +1,0 @@
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "父任务整体关单时的质量门槛"}
-{"file": ".trellis/spec/frontend/error-handling.md", "reason": "拖拽错误链路与既有 AsyncError + SnackBar 流必须一致"}

@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "父任务范围内的核心组件契约：ImageDropZone 章节就是本任务的对照基准；子任务的所有调整必须最终回填进这里"}
-{"file": ".trellis/spec/frontend/dependencies-and-platforms.md", "reason": "super_drag_and_drop 被锚定为唯一桌面拖拽来源；不允许换库的硬约束直接来自这个 spec；子任务 ST2/ST3 都会回写"}
-{"file": ".trellis/spec/frontend/state-management.md", "reason": "imageImportControllerProvider family + sessionKind 路由分发的约定；若 ST2 涉及在更外层挂 DropRegion，要按 family provider 用法接入"}
