@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Load the Flutter project conventions and relevant specification index."}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Use tagged benchmarks, the real isolate path and stage Timeline markers."}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Preserve preview disposal, cache lifetime and save readiness."}
