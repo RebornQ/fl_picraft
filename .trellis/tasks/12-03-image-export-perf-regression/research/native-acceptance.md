@@ -132,3 +132,27 @@ Times are medians (minimum–maximum) in milliseconds; changes include the 300 m
 | Grid JPG, lower quality | 1233 (1212–1240) → 965 (962–1017) | 797 (796–820) → 894 (873–1050) | +97 |
 
 The long-stitch format ranges overlap and this batch did not reproduce a stable difference of the initial 612 ms magnitude. The three grid settings ranges do not overlap: the candidate remains 85–174 ms slower at the median, while first Ready is faster in all three grid cases. The baseline can reuse editor-rendered PNG cells on a settings-only change; the native replacement avoids intermediate encoding but prepares the grid again when the final-bytes key changes. This comparison measures the total and does not isolate decoding, cell work, or isolate overhead. Retaining a prepared raster on native has not been evaluated here.
+
+### Native preview crop reuse
+
+The next candidate retains the same bounded crop used by Web preview, without keeping an isolate alive. An eligible cold job returns the prepared crop along with the final bytes; a new `compute` job gets a copy of that crop when only output settings change. The existing save path stays independent. See the [grid composition contract](../../../spec/frontend/directory-structure.md#contract-for-composing-and-saving-an-editor-grid) for the key, size cap and invalidation rules.
+
+In three pairs against `cf39d93`, using the same grid fixture and the filters above restricted to grid, all output byte totals matched. Times include debounce and are medians (range) in milliseconds:
+
+| Case | First Ready: control → crop reuse | Settings: control → crop reuse |
+| --- | ---: | ---: |
+| Disable PNG watermark | 812 → 811 | 714 (709–731) → 560 (559–566) |
+| Lower JPG quality | 946 → 935 | 865 (852–869) → 727 (718–728) |
+| JPG→PNG, watermark off | 979 → 988 | 716 (713–729) → 578 (568–581) |
+
+A separate three-pair measurement skipped stitch fixture setup and read native `ProcessInfo.currentRss` and `ProcessInfo.maxRss` in `flutter_tester` after Cold Ready and each settings result. After the PNG then JPG settings scenarios, cumulative peak RSS was 312.5 (310.4–345.5) → 315.7 (312.3–319.3) MiB; current RSS after the JPG result was 251.7 → 261.2 MiB. The retained RGB crop for this fixture is about 7.9 MiB. This measures the complete test process with its garbage collection, not app-private memory or a mobile peak. The large high-water variability of `/usr/bin/time -l` for the Flutter command is not used to estimate crop cost.
+
+The integrated version also ran three pairs directly against `1835d55`, using `--name '^grid jpg watermark=false$'` for the format-switch run and the existing grid settings filter for the other two cases. All 18 case executions passed, with matching preview byte totals and PNG signatures in the format-switch case. Medians (ranges) are in milliseconds:
+
+| Case | First Ready: original → integrated | Settings: original → integrated |
+| --- | ---: | ---: |
+| Disable PNG watermark | 1532 (1500–1568) → 847 (840–880) | 643 (633–656) → 574 (561–577) |
+| Lower JPG quality | 1298 (1257–1314) → 963 (950–1006) | 802 (802–802) → 740 (739–789) |
+| JPG→PNG, watermark off | 1308 (1303–1704) → 1138 (1010–1197) | 652 (649–659) → 588 (586–592) |
+
+All three settings were 62–69 ms faster at the median than the original baseline, with no overlap in those settings ranges. This closes the measured native grid settings regression on the macOS VM fixture. A mobile hardware check is still needed.

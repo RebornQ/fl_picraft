@@ -26,8 +26,10 @@ final gridPreviewBindingFactoryProvider =
     Provider<GridPreviewBinding Function()>((ref) {
       final renderer = ref.watch(gridExportRendererProvider);
       return () {
-        if (kIsWeb && renderer is GridExportRenderer) {
-          final scope = WebGridPreviewScope(renderer);
+        // A custom renderer may override the stateless preview behavior.
+        if (renderer is GridExportRenderer &&
+            renderer.runtimeType == GridExportRenderer) {
+          final scope = GridPreviewScope(renderer);
           return (render: scope.render, clear: scope.clear);
         }
         return (render: renderer.renderPreview, clear: () {});

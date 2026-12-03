@@ -60,12 +60,11 @@ class GridExportRenderer implements RenderGridExport {
   }
 }
 
-/// One pending grid-preview scope. Stores the prepared crop only.
-class WebGridPreviewScope {
-  WebGridPreviewScope(this._renderer);
+/// Grid preview lifetime. Retains only one eligible prepared crop.
+class GridPreviewScope {
+  GridPreviewScope(this._renderer);
 
   final GridExportRenderer _renderer;
-  static const _maxRawBytes = 16 * 1024 * 1024;
   ({GridRenderRequest request, PreparedGrid grid})? _entry;
   int _generation = 0;
 
@@ -73,24 +72,42 @@ class WebGridPreviewScope {
     final generation = _generation;
     final entry = _entry;
     final source = job.source;
-    final PreparedGrid grid;
-    if (entry != null && _sameSource(entry.request, source)) {
-      grid = entry.grid;
-    } else {
-      _entry = null;
-      grid = prepareGrid(source);
-      final rawBytes = grid.cacheableRawBytes;
-      if (source.cellReplacements.isEmpty &&
-          rawBytes != null &&
-          rawBytes <= _maxRawBytes) {
-        _entry = (request: source, grid: grid);
-      }
+    final cached = entry != null && _sameSource(entry.request, source)
+        ? entry.grid
+        : null;
+    if (cached == null) _entry = null;
+
+    if (!kIsWeb) return _renderNative(job, cached);
+
+    final grid = cached ?? prepareGrid(source);
+    if (cached == null && _canRetainGrid(source, grid)) {
+      _entry = (request: source, grid: grid);
     }
     return _renderer._renderWebPreview(
       job,
       grid: grid,
       isCurrent: () => generation == _generation,
     );
+  }
+
+  Future<List<Uint8List>> _renderNative(
+    GridExportJob job,
+    PreparedGrid? cached,
+  ) async {
+    if (job.source.cellReplacements.isNotEmpty) {
+      return _renderer.renderPreview(job);
+    }
+    final generation = _generation;
+    final result = await compute(_renderScopedPreview, (
+      job: job,
+      cached: cached,
+    ), debugLabel: 'grid.export.preview');
+    // Disposing, replacing the source, or retrying cannot revive an old crop.
+    final retained = result.retained;
+    if (retained != null && _generation == generation) {
+      _entry = (request: job.source, grid: retained);
+    }
+    return result.bytes;
   }
 
   void clear() {
@@ -109,13 +126,34 @@ class WebGridPreviewScope {
       b.cellReplacements.isEmpty;
 }
 
-List<Uint8List> _renderPreview(GridExportJob job) {
-  final rasterizer = _GridExportRasterizer(job);
-  return [
-    for (var i = 0; i < rasterizer.grid.cellCount; i++)
-      rasterizer.renderCell(i),
-  ];
+bool _canRetainGrid(GridRenderRequest source, PreparedGrid grid) {
+  const maxRawBytes = 16 * 1024 * 1024;
+  final rawBytes = grid.cacheableRawBytes;
+  return source.cellReplacements.isEmpty &&
+      rawBytes != null &&
+      rawBytes <= maxRawBytes;
 }
+
+List<Uint8List> _renderPreview(GridExportJob job) =>
+    _renderCells(_GridExportRasterizer(job));
+
+({List<Uint8List> bytes, PreparedGrid? retained}) _renderScopedPreview(
+  ({GridExportJob job, PreparedGrid? cached}) request,
+) {
+  final rasterizer = _GridExportRasterizer(request.job, grid: request.cached);
+  return (
+    bytes: _renderCells(rasterizer),
+    retained:
+        request.cached == null &&
+            _canRetainGrid(request.job.source, rasterizer.grid)
+        ? rasterizer.grid
+        : null,
+  );
+}
+
+List<Uint8List> _renderCells(_GridExportRasterizer rasterizer) => [
+  for (var i = 0; i < rasterizer.grid.cellCount; i++) rasterizer.renderCell(i),
+];
 
 class _GridExportRasterizer {
   _GridExportRasterizer(GridExportJob job, {PreparedGrid? grid})
