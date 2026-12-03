@@ -439,3 +439,38 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 ### Next Steps
 
 - 在跨端验收中复测长图与宫格设置刷新、保存、峰值内存和浏览器响应；单独核对多帧 GIF/APNG。
+
+
+## Session 73: Web 九宫格内存诊断与验收记录
+<!-- trellis-session: v=2 fp=2af0a365c954bcfc -->
+
+**Date**: 2026-12-04
+**Task**: Web 九宫格内存诊断与验收记录
+**Branch**: `main`
+
+### Summary
+
+在 Chrome 发布版原尺寸九宫格 JPG 流程中，确认前序渲染的可回收分配推高后续冷保存的内存峰值。四份验收文档已提交；仅结束本次会话，性能验收任务仍为进行中。
+
+### Main Changes
+
+- 连续设置刷新后冷保存的渲染进程峰值中位数由 387 升至 521 MiB。新页面单独冷保存为 381 → 377 MiB，耗时 2.18 → 1.00 秒。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ef8fe09` | docs(export): 记录 Web 宫格内存归因与验收进度 |
+
+### Testing
+
+- [OK] 完成 28 次 Chrome 发布版探针：六组普通对照、两组回收追踪、三组单独冷保存和三组保存前等时对照。格式、数量和大小检查通过。此次只提交文档。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 定位格式切换与水印阶段的临时分配点，减少连续操作的峰值；使用无主动回收的发布版探针复测。
+- 在 Android/iOS 真机复验相册保存；已通过的 iOS 模拟器结果单独保留。
