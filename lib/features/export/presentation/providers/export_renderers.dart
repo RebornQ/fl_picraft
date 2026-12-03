@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/grid_export_renderer.dart';
@@ -14,3 +15,21 @@ final renderStitchExportProvider = Provider<RenderStitchExport>((ref) {
 final gridExportRendererProvider = Provider<RenderGridExport>((ref) {
   return const GridExportRenderer();
 });
+
+typedef GridPreviewBinding = ({
+  Future<List<Uint8List>> Function(GridExportJob) render,
+  VoidCallback clear,
+});
+
+/// Instantiated once per preview controller. Save keeps the original renderer.
+final gridPreviewBindingFactoryProvider =
+    Provider<GridPreviewBinding Function()>((ref) {
+      final renderer = ref.watch(gridExportRendererProvider);
+      return () {
+        if (kIsWeb && renderer is GridExportRenderer) {
+          final scope = WebGridPreviewScope(renderer);
+          return (render: scope.render, clear: scope.clear);
+        }
+        return (render: renderer.renderPreview, clear: () {});
+      };
+    });

@@ -134,6 +134,13 @@ class PreparedGrid {
 
   int get cellCount => _layout.cellCount;
 
+  // Count backing buffers without making a copy. Extra channels and animated
+  // rasters fall back to single-job use to keep the retained memory bounded.
+  int? get cacheableRawBytes {
+    if (_cropped.numFrames != 1 || _cropped.extraChannels != null) return null;
+    return _cropped.lengthInBytes + (_cropped.palette?.lengthInBytes ?? 0);
+  }
+
   /// Composes one independently mutable cell in row-major order.
   img.Image renderCell(int index) =>
       Timeline.timeSync('grid.cell-render', () => _renderCell(index));

@@ -50,6 +50,7 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
   int _inFlightToken = 0;
   bool _rendering = false;
   bool _renderQueued = false;
+  late GridPreviewBinding _gridPreview;
 
   /// Cache key of the last successfully rendered output. Lets the
   /// "save-paused → unpaused" flow decide whether to re-render or
@@ -58,9 +59,15 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
 
   @override
   PreviewState build() {
+    final gridPreview = _gridPreview = ref.watch(
+      gridPreviewBindingFactoryProvider,
+    )();
     // Listen to every input the render depends on. Each subsequent
     // change schedules a debounced render via [_scheduleRender].
-    ref.listen(currentExportSourceKindProvider, (_, _) => _scheduleRender());
+    ref.listen(currentExportSourceKindProvider, (previous, _) {
+      if (previous == ExportSourceKind.grid) gridPreview.clear();
+      _scheduleRender();
+    });
     ref.listen(watermarkConfigProvider, (_, _) => _scheduleRender());
     ref.listen(
       exportControllerProvider.select((s) => (s.format, s.quality)),
@@ -71,9 +78,13 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
       _onIsSavingChanged,
     );
     ref.listen(stitchEditorControllerProvider, (_, _) => _scheduleRender());
-    ref.listen(gridEditorControllerProvider, (_, _) => _scheduleRender());
+    ref.listen(gridEditorControllerProvider, (_, _) {
+      gridPreview.clear();
+      _scheduleRender();
+    });
 
     ref.onDispose(() {
+      gridPreview.clear();
       _debounce?.cancel();
       _debounce = null;
       _renderQueued = false;
@@ -156,6 +167,7 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     final s = state;
     if (s is PreviewLoading || s is PreviewEmpty) return;
     ref.read(processedBytesCacheProvider.notifier).invalidate();
+    _gridPreview.clear();
     _lastRenderedKey = null;
     _debounce?.cancel();
     _runRender();
@@ -314,8 +326,7 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
           ];
         case ExportSourceKind.grid:
           final editor = ref.read(gridEditorControllerProvider);
-          final renderer = ref.read(gridExportRendererProvider);
-          processed = await renderer.renderPreview(
+          processed = await _gridPreview.render(
             GridExportJob(
               source: GridRenderRequest.fromState(editor),
               watermark: watermark,

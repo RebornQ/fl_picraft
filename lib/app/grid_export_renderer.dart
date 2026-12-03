@@ -11,6 +11,7 @@ import '../features/export/domain/entities/export_format.dart';
 import '../features/export/domain/entities/watermark_config.dart';
 import '../features/export/domain/usecases/render_grid_export.dart';
 import '../features/grid/data/renderers/grid_image_renderer.dart';
+import '../features/grid/domain/usecases/grid_render_request.dart';
 
 /// Connects the grid pixel renderer to the shared export operations.
 class GridExportRenderer implements RenderGridExport {
@@ -22,12 +23,21 @@ class GridExportRenderer implements RenderGridExport {
     return compute(_renderPreview, job, debugLabel: 'grid.export.preview');
   }
 
-  Future<List<Uint8List>> _renderWebPreview(GridExportJob job) async {
-    final session = await _openLocal(job);
+  Future<List<Uint8List>> _renderWebPreview(
+    GridExportJob job, {
+    PreparedGrid? grid,
+    bool Function()? isCurrent,
+  }) async {
+    final session = await _openLocal(job, grid: grid);
     try {
-      return [
-        for (var i = 0; i < session.cellCount; i++) await session.renderCell(i),
-      ];
+      final result = <Uint8List>[];
+      for (var i = 0; i < session.cellCount; i++) {
+        if (isCurrent != null && !isCurrent()) {
+          throw StateError('Grid preview source was invalidated.');
+        }
+        result.add(await session.renderCell(i));
+      }
+      return result;
     } finally {
       await session.close();
     }
@@ -39,12 +49,64 @@ class GridExportRenderer implements RenderGridExport {
     return _NativeGridExportSession.open(job);
   }
 
-  Future<_LocalGridExportSession> _openLocal(GridExportJob job) async {
-    final rasterizer = _GridExportRasterizer(job);
+  Future<_LocalGridExportSession> _openLocal(
+    GridExportJob job, {
+    PreparedGrid? grid,
+  }) async {
+    final rasterizer = _GridExportRasterizer(job, grid: grid);
     // Run the first cell in a separate browser task from base preparation.
     await Future<void>.delayed(Duration.zero);
     return _LocalGridExportSession(rasterizer);
   }
+}
+
+/// One pending grid-preview scope. Stores the prepared crop only.
+class WebGridPreviewScope {
+  WebGridPreviewScope(this._renderer);
+
+  final GridExportRenderer _renderer;
+  static const _maxRawBytes = 16 * 1024 * 1024;
+  ({GridRenderRequest request, PreparedGrid grid})? _entry;
+  int _generation = 0;
+
+  Future<List<Uint8List>> render(GridExportJob job) {
+    final generation = _generation;
+    final entry = _entry;
+    final source = job.source;
+    final PreparedGrid grid;
+    if (entry != null && _sameSource(entry.request, source)) {
+      grid = entry.grid;
+    } else {
+      _entry = null;
+      grid = prepareGrid(source);
+      final rawBytes = grid.cacheableRawBytes;
+      if (source.cellReplacements.isEmpty &&
+          rawBytes != null &&
+          rawBytes <= _maxRawBytes) {
+        _entry = (request: source, grid: grid);
+      }
+    }
+    return _renderer._renderWebPreview(
+      job,
+      grid: grid,
+      isCurrent: () => generation == _generation,
+    );
+  }
+
+  void clear() {
+    _generation++;
+    _entry = null;
+  }
+
+  static bool _sameSource(GridRenderRequest a, GridRenderRequest b) =>
+      identical(a.sourceBytes, b.sourceBytes) &&
+      a.gridType == b.gridType &&
+      a.spacing == b.spacing &&
+      a.cornerRadius == b.cornerRadius &&
+      a.sourceOffset == b.sourceOffset &&
+      a.sourceScale == b.sourceScale &&
+      a.cellReplacements.isEmpty &&
+      b.cellReplacements.isEmpty;
 }
 
 List<Uint8List> _renderPreview(GridExportJob job) {
@@ -56,8 +118,8 @@ List<Uint8List> _renderPreview(GridExportJob job) {
 }
 
 class _GridExportRasterizer {
-  _GridExportRasterizer(GridExportJob job)
-    : grid = prepareGrid(job.source),
+  _GridExportRasterizer(GridExportJob job, {PreparedGrid? grid})
+    : grid = grid ?? prepareGrid(job.source),
       _watermark = job.watermark,
       _format = job.format,
       _quality = job.quality;

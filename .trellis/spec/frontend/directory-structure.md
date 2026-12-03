@@ -407,6 +407,18 @@ ZIP. Yield with a timer; a chain of completed futures alone can run entirely
 in microtasks and still block browser events. Preview keeps its generation
 guard because user settings can change between cells.
 
+The preview controller obtains one `GridPreviewBinding` with
+`render(GridExportJob)` and `clear()`. On Web, `WebGridPreviewScope` reuses one
+prepared crop when the original byte object, grid type, spacing, corner
+radius, offset and scale match, and there are no replacements. Its 16 MiB
+cap covers retained pixel and palette buffers; image metadata, existing
+import bytes and in-flight allocations are outside the cap. Animated images,
+extra channels, replacements and crops above the cap use a fresh preparation
+for the job. Clear the scope on grid edits, retry, a switch away from the grid,
+and controller disposal. Compose and encode each output cell separately so
+watermark changes cannot mutate the retained crop. The native preview and the
+repository do not share this scope.
+
 **Validation and errors.**
 
 | Condition | Result |
@@ -415,6 +427,7 @@ guard because user settings can change between cells.
 | Base decode or worker startup fails | Preview reports an error, or the first save pull throws to the adapter |
 | A save pull or write fails | The adapter handles the failure, retains previously written native files and reports their count when applicable; Web creates no partial download |
 | The adapter returns early or completes | The repository closes the session, including on error |
+| A Web preview's grid source changes while it renders | Invalidate the retained crop and stop the old batch before its next cell; the preview's generation guard discards any old result |
 
 **Cases.** A winning preview's final bytes can be saved without re-rendering.
 An uncached nine-cell export performs one base decode and nine final encodes;
@@ -433,6 +446,8 @@ worker and use real adapters with fake
 persistence to check directory cancellation, partial saves and cleanup. Run
 `test/features/export/presentation/providers/grid_export_web_test.dart` on
 Chrome to exercise the real ZIP composer and compare entries with preview.
+Change format and watermark within the same Web preview, then switch source
+or reopen the preview; compare each final cell with a fresh render.
 
 **Composition example.** Keep pixel work together and let the save adapter pull:
 
