@@ -139,6 +139,12 @@ img.Image composeStitch(StitchRenderRequest request) {
               height: rect.height,
               interpolation: img.Interpolation.cubic,
             );
+      // An RGB8 pixel has implicit full opacity; copying it produces the
+      // same RGBA8 output as blending it over the canvas.
+      final isOpaqueRgb =
+          scaled.format == img.Format.uint8 &&
+          scaled.numChannels == 3 &&
+          !scaled.hasPalette;
       img.compositeImage(
         canvas,
         scaled,
@@ -146,7 +152,7 @@ img.Image composeStitch(StitchRenderRequest request) {
         dstY: rect.y,
         dstW: rect.width,
         dstH: rect.height,
-        blend: img.BlendMode.alpha,
+        blend: isOpaqueRgb ? img.BlendMode.direct : img.BlendMode.alpha,
       );
     }
 

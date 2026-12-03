@@ -17,13 +17,33 @@ class GridExportRenderer implements RenderGridExport {
   const GridExportRenderer();
 
   @override
-  Future<List<Uint8List>> renderPreview(GridExportJob job) =>
-      compute(_renderPreview, job, debugLabel: 'grid.export.preview');
+  Future<List<Uint8List>> renderPreview(GridExportJob job) {
+    if (kIsWeb) return _renderWebPreview(job);
+    return compute(_renderPreview, job, debugLabel: 'grid.export.preview');
+  }
+
+  Future<List<Uint8List>> _renderWebPreview(GridExportJob job) async {
+    final session = await _openLocal(job);
+    try {
+      return [
+        for (var i = 0; i < session.cellCount; i++) await session.renderCell(i),
+      ];
+    } finally {
+      await session.close();
+    }
+  }
 
   @override
   Future<GridExportSession> open(GridExportJob job) async {
-    if (kIsWeb) return _LocalGridExportSession(_GridExportRasterizer(job));
+    if (kIsWeb) return _openLocal(job);
     return _NativeGridExportSession.open(job);
+  }
+
+  Future<_LocalGridExportSession> _openLocal(GridExportJob job) async {
+    final rasterizer = _GridExportRasterizer(job);
+    // Run the first cell in a separate browser task from base preparation.
+    await Future<void>.delayed(Duration.zero);
+    return _LocalGridExportSession(rasterizer);
   }
 }
 
@@ -75,11 +95,16 @@ class _LocalGridExportSession implements GridExportSession {
 
   _GridExportRasterizer? _rasterizer;
 
+  int get cellCount => _rasterizer!.grid.cellCount;
+
   @override
   Future<Uint8List> renderCell(int index) async {
     final rasterizer = _rasterizer;
     if (rasterizer == null) throw StateError('Grid export session is closed.');
-    return rasterizer.renderCell(index);
+    final bytes = rasterizer.renderCell(index);
+    // Yield a browser event-loop turn between cells and before ZIP creation.
+    await Future<void>.delayed(Duration.zero);
+    return bytes;
   }
 
   @override

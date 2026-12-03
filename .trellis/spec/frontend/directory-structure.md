@@ -343,8 +343,12 @@ a second render on the UI isolate.
 **Cases.** A visible watermark draws onto the composed raster before encoding.
 A disabled or blank watermark skips drawing, so rounded PNG corners retain
 alpha. JPG flattens alpha to white and clamps the selected quality during final
-encoding. An intermediate PNG round trip on this path consumes both CPU time
-and a full decode buffer.
+encoding. A non-palette RGB8 layer has implicit alpha 255 and may be copied
+directly into the stitch canvas. The JPG encoder may skip the white composite
+only for 8-bit RGB(A) with every alpha sample opaque and no palette, EXIF,
+ICC profile, or extra frames. Other inputs keep the white composite, which
+also preserves the previous metadata handling. An intermediate PNG round
+trip on this path consumes both CPU time and a full decode buffer.
 
 **Test assertions.** Exercise the real job via the preview provider and cold
 save, assert equal final bytes for equivalent inputs, and verify that a cache
@@ -388,15 +392,20 @@ Future<Uint8List> renderCell(int index);
 Future<void> close();
 ```
 
-**Data contract.** Preview runs one `compute` job; on a result cache hit, save
-uses `persistOnly`. On a miss the repository opens one session lazily inside
-`BatchPersistAdapter.next(i)` and closes it in `finally`. A native session owns
-one worker for that batch; on Web the session keeps its raster on the current
-isolate. Both prepare one base crop, compose one mutable cell at a time in
+**Data contract.** Native preview runs one `compute` job; Web preview uses a
+local session. On a result cache hit, save uses `persistOnly`. On a miss the
+repository opens one session lazily inside `BatchPersistAdapter.next(i)` and
+closes it in `finally`. A native save session owns one worker for the batch;
+Web sessions keep the raster on the current event loop. Both prepare one base
+crop, compose one mutable cell at a time in
 row-major order, draw the watermark, and encode the selected format once. A
 session only receives sequential pulls. Only final bytes leave the rasterizer;
 preview keeps all final bytes, and desktop/mobile pull, write and discard each
-cell. The Web adapter buffers final bytes for one ZIP.
+cell. The Web session yields a browser event-loop turn after preparing the
+base and after each final cell, including before the Web adapter builds one
+ZIP. Yield with a timer; a chain of completed futures alone can run entirely
+in microtasks and still block browser events. Preview keeps its generation
+guard because user settings can change between cells.
 
 **Validation and errors.**
 

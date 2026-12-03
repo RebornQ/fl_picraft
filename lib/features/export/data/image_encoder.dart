@@ -56,6 +56,10 @@ Uint8List encodeExportImage(
     case ExportFormat.png:
       return img.encodePng(canvas);
     case ExportFormat.jpg:
+      final clampedQuality = clampExportQuality(quality);
+      if (_canEncodeOpaqueJpgDirectly(canvas)) {
+        return img.encodeJpg(canvas, quality: clampedQuality);
+      }
       final flat = img.Image(
         width: canvas.width,
         height: canvas.height,
@@ -63,6 +67,26 @@ Uint8List encodeExportImage(
       );
       img.fill(flat, color: img.ColorRgb8(255, 255, 255));
       img.compositeImage(flat, canvas);
-      return img.encodeJpg(flat, quality: clampExportQuality(quality));
+      return img.encodeJpg(flat, quality: clampedQuality);
   }
+}
+
+bool _canEncodeOpaqueJpgDirectly(img.Image image) {
+  final pixels = image.data;
+  // An intermediate white canvas drops metadata and extra frames. Keep
+  // that behavior and the existing blend for other pixel formats.
+  if (pixels is! img.ImageDataUint8 ||
+      image.hasPalette ||
+      image.hasExif ||
+      image.iccProfile != null ||
+      image.hasAnimation) {
+    return false;
+  }
+  if (pixels.numChannels == 3) return true;
+  if (pixels.numChannels != 4) return false;
+  final bytes = pixels.data;
+  for (var i = 3; i < bytes.length; i += 4) {
+    if (bytes[i] != 255) return false;
+  }
+  return true;
 }

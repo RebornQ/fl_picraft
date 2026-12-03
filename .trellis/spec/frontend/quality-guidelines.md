@@ -558,6 +558,15 @@ The PRD target (e.g. 5s) is for **release build on a real device** — verified 
 - After a candidate optimization, to measure improvement
 - **Not** in CI by default — the tag-skip prevents flaky CI failures from host variance
 
+For export changes, compare first `PreviewReady`, a real settings change, and
+cache-hit and cache-miss saves on the same fixtures and build mode. A cold
+speedup can hide slower settings refresh if the previous path reused a raster.
+Record native file writes and Web ZIP/Blob dispatch separately from rendering.
+Measure both elapsed time and the browser's longest task when changing Web
+scheduling. A sampled JS heap can miss a peak inside a blocked task; a test
+invocation's RSS is not the Profile app's RSS. See `test/benchmarks/` for the
+opt-in harnesses and the macOS Profile preview probe.
+
 ### Pattern: `dart:developer` Timeline markers in renderers
 
 **What**: Wrap CPU-heavy stages in `Timeline.startSync(label) ... Timeline.finishSync()` (or `Timeline.timeSync` for synchronous regions). This makes the stage show up in DevTools Timeline view, so you can see exactly where time is spent without recompiling.
