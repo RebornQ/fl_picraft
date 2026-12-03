@@ -26,6 +26,9 @@ const _defaultFixture = 'icons/src/icon-stitch-1024.png';
 const _stitchWidth = 1920;
 const _stitchHeight = 1080;
 const _stitchCount = 20;
+const _measureFormatSwitch = bool.fromEnvironment(
+  'PICRAFT_PREVIEW_BENCH_FORMAT_SWITCH',
+);
 
 img.Image _readFixture(String variable) {
   final path = Platform.environment[variable] ?? _defaultFixture;
@@ -134,15 +137,23 @@ void main() {
 
             next = Completer<PreviewReady>();
             clock.reset();
-            final setting = switch (format) {
-              ExportFormat.png => 'watermark',
-              ExportFormat.jpg => 'quality',
+            final updatedFormat = switch (format) {
+              ExportFormat.png => ExportFormat.jpg,
+              ExportFormat.jpg => ExportFormat.png,
             };
-            switch (format) {
-              case ExportFormat.png:
-                watermarkController.setEnabled(!watermark);
-              case ExportFormat.jpg:
-                export.setQuality(65);
+            final String setting;
+            if (_measureFormatSwitch) {
+              setting = 'format_to_${updatedFormat.name}';
+              export.setFormat(updatedFormat);
+            } else {
+              switch (format) {
+                case ExportFormat.png:
+                  setting = 'watermark';
+                  watermarkController.setEnabled(!watermark);
+                case ExportFormat.jpg:
+                  setting = 'quality';
+                  export.setQuality(65);
+              }
             }
             final updated = await next.future;
             clock.stop();
@@ -150,6 +161,14 @@ void main() {
             final expectedCount = kind == ExportSourceKind.stitch ? 1 : 9;
             expect(cold.bytes, hasLength(expectedCount));
             expect(updated.bytes, hasLength(expectedCount));
+            if (_measureFormatSwitch) {
+              // Check the real format outside the timed span, without decoding.
+              final decoder = switch (updatedFormat) {
+                ExportFormat.png => img.PngDecoder(),
+                ExportFormat.jpg => img.JpegDecoder(),
+              };
+              expect(updated.bytes.every(decoder.isValidFile), isTrue);
+            }
             // ignore: avoid_print
             print(
               '[export-preview] ${kind.name} ${format.name} '

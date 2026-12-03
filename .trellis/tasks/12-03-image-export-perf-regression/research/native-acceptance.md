@@ -98,3 +98,37 @@ Times in milliseconds, baseline → final source. The write column sums only per
 | Grid JPG, watermark on | 6.0 → 5.0 | 1,211.5 → 573.2 | 5.4 → 4.4 | 6.1 → 5.1 | 1,332,409 |
 
 Save-miss improvement was 61–73% for stitch and 33–61% for grid. Writes were 0.7–6.3 ms, so the elapsed difference predominantly comes from processing. Repeated launches would be needed to compare sub-millisecond write variations. High-water RSS of the benchmark process fell from 375 to 325 MiB for this smaller workload; the macOS Profile figures above come from a separate production widget run.
+
+## PNG and JPG format changes
+
+For a format-only change, use the same VM benchmark command and original fixtures from [Method](#method), and add `--dart-define=PICRAFT_PREVIEW_BENCH_FORMAT_SWITCH=true`. The second measurement switches from the initial format to the other format with the watermark and default JPG quality unchanged. It includes debounce but excludes the final format validation; the benchmark checks every output file signature outside the measured span.
+
+One paired VM run, `1835d55` → `7a2ef4a`. Both sides passed all eight cases, with matching cold and updated byte lengths. Times in milliseconds:
+
+| Case | Format switch | Delta |
+| --- | ---: | ---: |
+| Stitch PNG → JPG, watermark off | 6,696 → 5,257 | −1,439 |
+| Stitch PNG → JPG, watermark on | 12,185 → 5,246 | −6,939 |
+| Stitch JPG → PNG, watermark off | 5,736 → 6,348 | +612 |
+| Stitch JPG → PNG, watermark on | 11,237 → 5,584 | −5,653 |
+| Grid PNG → JPG, watermark off | 1,535 → 921 | −614 |
+| Grid PNG → JPG, watermark on | 1,131 → 907 | −224 |
+| Grid JPG → PNG, watermark off | 609 → 702 | +93 |
+| Grid JPG → PNG, watermark on | 944 → 709 | −235 |
+
+The unwatermarked JPG→PNG results are slower in this one run. The old path could reuse its intermediate PNG while the current path rebuilds from the source on a new final-format cache key. This pair alone does not establish variance or prove no regression.
+
+### Focused three-pair retest
+
+Use the same fixtures, dependencies, VM runner and isolated snapshots for `1835d55` and the current source (including the Web crop change, which is disabled on native). For the format command add `--name '^(stitch|grid) jpg watermark=false$'` to the example above and the format-switch define. For the grid settings command omit the format-switch define and use `--name '^grid (png watermark=true|jpg watermark=false)$'`. In each iteration run each command in both snapshots, alternating version order for the second pair. All 24 selected case executions passed; each case had the same cold and updated output byte lengths across all runs, and format-switch cases checked the new PNG signatures.
+
+Times are medians (minimum–maximum) in milliseconds; changes include the 300 ms debounce.
+
+| Case | First Ready: `1835d55` → current | Settings: `1835d55` → current | Settings delta |
+| --- | ---: | ---: | ---: |
+| Stitch JPG→PNG, watermark off | 14989 (14938–15886) → 5269 (5046–5599) | 5999 (5791–6898) → 6082 (5745–6259) | +83 |
+| Grid JPG→PNG, watermark off | 1239 (1156–1517) → 937 (937–1129) | 604 (598–614) → 778 (714–780) | +174 |
+| Grid PNG, disable watermark | 1463 (1458–1509) → 866 (827–879) | 632 (629–646) → 717 (709–752) | +85 |
+| Grid JPG, lower quality | 1233 (1212–1240) → 965 (962–1017) | 797 (796–820) → 894 (873–1050) | +97 |
+
+The long-stitch format ranges overlap and this batch did not reproduce a stable difference of the initial 612 ms magnitude. The three grid settings ranges do not overlap: the candidate remains 85–174 ms slower at the median, while first Ready is faster in all three grid cases. The baseline can reuse editor-rendered PNG cells on a settings-only change; the native replacement avoids intermediate encoding but prepares the grid again when the final-bytes key changes. This comparison measures the total and does not isolate decoding, cell work, or isolate overhead. Retaining a prepared raster on native has not been evaluated here.
