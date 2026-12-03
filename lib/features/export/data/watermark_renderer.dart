@@ -10,9 +10,8 @@ import '../domain/usecases/compute_anchor.dart';
 ///
 /// * If the watermark is disabled or its text is empty / whitespace,
 ///   the source bytes are returned untouched.
-/// * The output format mirrors the source — PNG decodes round-trip as
-///   PNG, JPG/JPEG as JPG. This keeps the pipeline format-agnostic so
-///   the export task can encode once at the end.
+/// * PNG and JPG inputs keep their format. Call [drawWatermark] when
+///   the caller already has a decoded image.
 /// * Text is drawn in white with a 2px black drop shadow at every
 ///   anchor so dark backgrounds remain legible (PRD §5.5 edge case
 ///   "Very dark backgrounds → always white + shadow").
@@ -27,16 +26,20 @@ Future<Uint8List> applyWatermark(
   if (!config.hasVisibleWatermark) return source;
 
   final decoded = img.decodeImage(source);
-  if (decoded == null) {
-    // Not a format we can decode — bail without modifying.
-    return source;
-  }
+  if (decoded == null || !drawWatermark(decoded, config)) return source;
+  return _encodeMatching(source, decoded);
+}
+
+/// Draws the watermark on an existing raster. Returns whether the
+/// configuration and canvas width permit drawing.
+bool drawWatermark(img.Image canvas, WatermarkConfig config) {
+  if (!config.hasVisibleWatermark) return false;
 
   // Pick a starting bitmap font that matches the requested size,
   // then shrink (smaller font → smaller width) until the text fits.
   var font = _fontForSize(config.fontSize.pixels);
-  final width = decoded.width;
-  final height = decoded.height;
+  final width = canvas.width;
+  final height = canvas.height;
   // Total horizontal padding the text must clear (margin on each
   // side, even if anchor is left/right only one side applies — we use
   // both for the shrink heuristic to leave a visual breathing room).
@@ -46,7 +49,7 @@ Future<Uint8List> applyWatermark(
   if (maxTextWidth <= 0) {
     // Source is narrower than the margin allotment — nothing sensible
     // to draw.
-    return source;
+    return false;
   }
   while (measured.width > maxTextWidth && _smaller(font) != null) {
     font = _smaller(font)!;
@@ -75,7 +78,7 @@ Future<Uint8List> applyWatermark(
   // bitmap font guarantees pixel-aligned silhouettes.
   final shadowAlpha = (alpha * 0.7).round();
   img.drawString(
-    decoded,
+    canvas,
     text,
     font: font,
     x: pos.x + 2,
@@ -83,7 +86,7 @@ Future<Uint8List> applyWatermark(
     color: img.ColorRgba8(0, 0, 0, shadowAlpha),
   );
   img.drawString(
-    decoded,
+    canvas,
     text,
     font: font,
     x: pos.x,
@@ -91,9 +94,7 @@ Future<Uint8List> applyWatermark(
     color: img.ColorRgba8(255, 255, 255, alpha),
   );
 
-  // Re-encode using the same format the source arrived in.
-  final encoded = _encodeMatching(source, decoded);
-  return Uint8List.fromList(encoded);
+  return true;
 }
 
 /// Map a logical pixel size to the closest available bitmap font. The
@@ -163,7 +164,7 @@ String _ellipsize(String text, img.BitmapFont font, int maxWidth) {
 /// Encode [image] using the format detected from [source]'s magic
 /// bytes so PNG inputs stay PNG, JPG inputs stay JPG. Falls back to
 /// PNG when the format is unrecognized.
-List<int> _encodeMatching(Uint8List source, img.Image image) {
+Uint8List _encodeMatching(Uint8List source, img.Image image) {
   if (source.length >= 3 &&
       source[0] == 0xFF &&
       source[1] == 0xD8 &&

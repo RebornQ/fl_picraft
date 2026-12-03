@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/user_facing_messages.dart';
 import '../../../grid/presentation/providers/grid_editor_provider.dart';
+import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
 import '../../../long_stitch/presentation/providers/stitch_editor_provider.dart';
 import '../../data/repositories/export_repository_impl.dart';
 import '../../domain/entities/export_format.dart';
@@ -12,13 +13,16 @@ import '../../domain/entities/save_result.dart';
 import '../../domain/repositories/export_repository.dart';
 import 'export_dispatch.dart';
 import 'export_state.dart';
+import 'process_bytes_fn.dart';
 import 'processed_bytes_cache.dart';
 import 'watermark_config_provider.dart';
 
 /// DI seam so widget tests can inject a fake repository without
 /// touching `gal` / `file_picker` / `package:web`.
 final exportRepositoryProvider = Provider<ExportRepository>((ref) {
-  return ExportRepositoryImpl();
+  return ExportRepositoryImpl(
+    renderStitch: ref.watch(renderStitchExportProvider),
+  );
 });
 
 /// Controller for the export screen.
@@ -139,10 +143,7 @@ class ExportController extends Notifier<ExportState> {
       case ExportSourceKind.stitch:
         final editor = ref.read(stitchEditorControllerProvider);
         if (!editor.hasImages) return null;
-        final composite = await ref
-            .read(stitchEditorControllerProvider.notifier)
-            .render();
-        return StitchExportSource(composite);
+        return StitchRenderExportSource(StitchRenderRequest.fromState(editor));
       case ExportSourceKind.grid:
         final editor = ref.read(gridEditorControllerProvider);
         if (!editor.hasSource) return null;

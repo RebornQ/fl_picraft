@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-/// Tagged union for the two payload shapes the export pipeline can
-/// consume — a single composite image (long-stitch) or a list of cell
-/// images (grid-split).
+import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
+
+/// Source of a single stitched output or a batch of grid cells.
 ///
 /// Sealed so the repository can exhaustively switch on the variant and
 /// pick the right per-cell vs. single-shot branch.
@@ -10,7 +10,14 @@ sealed class ExportSource {
   const ExportSource();
 }
 
-/// Single composite image bytes produced by the long-stitch renderer.
+/// Original stitch images and layout options captured for an export.
+class StitchRenderExportSource extends ExportSource {
+  const StitchRenderExportSource(this.request);
+
+  final StitchRenderRequest request;
+}
+
+/// An already encoded single composite supplied by a caller.
 class StitchExportSource extends ExportSource {
   const StitchExportSource(this.bytes);
 

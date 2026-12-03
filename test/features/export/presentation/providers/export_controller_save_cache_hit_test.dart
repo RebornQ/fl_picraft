@@ -15,8 +15,6 @@ import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_prov
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
 import 'package:fl_picraft/features/image_import/presentation/providers/image_import_provider.dart';
-import 'package:fl_picraft/features/long_stitch/data/renderers/stitch_image_renderer.dart';
-import 'package:fl_picraft/features/long_stitch/domain/usecases/stitch_render_request.dart';
 import 'package:fl_picraft/features/long_stitch/presentation/providers/stitch_editor_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,7 +44,9 @@ class _CountingRepo implements ExportRepository {
     exportAndSaveCalls++;
     lastRequest = request;
     return switch (request.source) {
-      StitchExportSource() => const SaveSuccess(location: '/tmp/test.png'),
+      StitchExportSource() || StitchRenderExportSource() => const SaveSuccess(
+        location: '/tmp/test.png',
+      ),
       GridExportSource(:final cells) => SaveSuccess(
         location: '/tmp/test.png',
         count: cells.length,
@@ -63,14 +63,6 @@ class _CountingRepo implements ExportRepository {
     lastPersistOnlyBytes = processed;
     lastPersistOnlyFormat = format;
     return SaveSuccess(location: '/tmp/test.png', count: processed.length);
-  }
-}
-
-class _FakeStitchRenderer implements StitchImageRenderer {
-  const _FakeStitchRenderer();
-  @override
-  Future<Uint8List> render(StitchRenderRequest request) async {
-    return Uint8List.fromList(const [1, 2, 3]);
   }
 }
 
@@ -106,9 +98,6 @@ ProviderContainer _makeContainer({
   return ProviderContainer(
     overrides: [
       exportRepositoryProvider.overrideWithValue(repo),
-      stitchImageRendererProvider.overrideWithValue(
-        const _FakeStitchRenderer(),
-      ),
       gridImageRendererProvider.overrideWithValue(const _FakeGridRenderer()),
       importedImagesProvider(
         ImageImportSessionKind.stitch,
@@ -192,7 +181,7 @@ void main() {
         reason: 'cache miss must invoke the full pipeline',
       );
       expect(repo.persistOnlyCalls, 0);
-      expect(repo.lastRequest!.source, isA<StitchExportSource>());
+      expect(repo.lastRequest!.source, isA<StitchRenderExportSource>());
     });
 
     test('cache hit honors current format even if cache key differs', () async {

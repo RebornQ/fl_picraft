@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/stitch_export_renderer.dart';
 import '../../data/preview_renderer.dart';
+import '../../domain/usecases/render_stitch_export.dart';
 
 /// DI seam for the watermark + encode stage of the export pipeline.
 ///
@@ -16,4 +18,9 @@ import '../../data/preview_renderer.dart';
 /// tests can intercept the same code path.
 final processBytesFnProvider = Provider<ProcessBytesFn>((ref) {
   return processExportBytes;
+});
+
+/// Shared stitch renderer for previews and saves that miss the cache.
+final renderStitchExportProvider = Provider<RenderStitchExport>((ref) {
+  return renderStitchExport;
 });

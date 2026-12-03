@@ -28,18 +28,8 @@ class StitchImageRenderer {
   const StitchImageRenderer();
 
   Future<Uint8List> render(StitchRenderRequest request) async {
-    if (request.imageBytes.isEmpty) {
-      throw StateError('Cannot render an empty image list.');
-    }
     if (_shouldUseIsolate(request)) {
-      try {
-        return await compute(_renderInIsolate, request);
-      } catch (_) {
-        // Fallback for pure-Dart unit tests where Flutter binding is
-        // unavailable (compute throws). The synchronous path produces
-        // the same bytes.
-        return _renderInIsolate(request);
-      }
+      return compute(_renderInIsolate, request);
     }
     return _renderInIsolate(request);
   }
@@ -56,14 +46,12 @@ class StitchImageRenderer {
   }
 }
 
-/// Top-level (i.e. non-closure) render function so it can be the
-/// entry point for [compute].
-///
-/// Wraps each phase in `Timeline.startSync` / `finishSync` so DevTools'
-/// performance overlay shows three nested bars (`stitch.decode`,
-/// `stitch.compose`, `stitch.encode`) — turning the "where do the
-/// 5 seconds go" question into a one-glance answer.
-Uint8List _renderInIsolate(StitchRenderRequest request) {
+/// Decodes and composes the source images into a mutable RGBA canvas.
+/// The caller owns the canvas and can add overlays before encoding it.
+img.Image composeStitch(StitchRenderRequest request) {
+  if (request.imageBytes.isEmpty) {
+    throw StateError('Cannot render an empty image list.');
+  }
   Timeline.startSync('stitch.decode');
   final decoded = <img.Image>[];
   try {
@@ -177,6 +165,11 @@ Uint8List _renderInIsolate(StitchRenderRequest request) {
     Timeline.finishSync();
   }
 
+  return canvas;
+}
+
+Uint8List _renderInIsolate(StitchRenderRequest request) {
+  final canvas = composeStitch(request);
   Timeline.startSync('stitch.encode');
   try {
     switch (request.format) {

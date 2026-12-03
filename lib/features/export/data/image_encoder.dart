@@ -43,20 +43,26 @@ Uint8List encodeForExport(
     return bytes;
   }
   if (decoded == null) return bytes;
+  return encodeExportImage(decoded, format, quality: quality);
+}
 
+/// Encodes an already composed canvas in the final export format.
+Uint8List encodeExportImage(
+  img.Image canvas,
+  ExportFormat format, {
+  int quality = kDefaultExportQuality,
+}) {
   switch (format) {
     case ExportFormat.png:
-      return Uint8List.fromList(img.encodePng(decoded));
+      return img.encodePng(canvas);
     case ExportFormat.jpg:
       final flat = img.Image(
-        width: decoded.width,
-        height: decoded.height,
+        width: canvas.width,
+        height: canvas.height,
         numChannels: 3,
       );
       img.fill(flat, color: img.ColorRgb8(255, 255, 255));
-      img.compositeImage(flat, decoded);
-      return Uint8List.fromList(
-        img.encodeJpg(flat, quality: clampExportQuality(quality)),
-      );
+      img.compositeImage(flat, canvas);
+      return img.encodeJpg(flat, quality: clampExportQuality(quality));
   }
 }

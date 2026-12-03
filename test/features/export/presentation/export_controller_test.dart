@@ -13,9 +13,6 @@ import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_prov
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
 import 'package:fl_picraft/features/image_import/presentation/providers/image_import_provider.dart';
-import 'package:fl_picraft/features/long_stitch/data/renderers/stitch_image_renderer.dart';
-import 'package:fl_picraft/features/long_stitch/domain/usecases/stitch_render_request.dart';
-import 'package:fl_picraft/features/long_stitch/presentation/providers/stitch_editor_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -32,7 +29,9 @@ class _RecordingRepo implements ExportRepository {
   Future<SaveResult> exportAndSave(ExportRequest request) async {
     lastRequest = request;
     return switch (request.source) {
-      StitchExportSource() => const SaveSuccess(location: '/tmp/test.png'),
+      StitchExportSource() || StitchRenderExportSource() => const SaveSuccess(
+        location: '/tmp/test.png',
+      ),
       GridExportSource(:final cells) => SaveSuccess(
         location: '/tmp/test.png',
         count: cells.length,
@@ -48,16 +47,6 @@ class _RecordingRepo implements ExportRepository {
     lastPersistOnlyBytes = processed;
     lastPersistOnlyFormat = format;
     return SaveSuccess(location: '/tmp/test.png', count: processed.length);
-  }
-}
-
-/// Stand-in for the long-stitch renderer that returns deterministic
-/// bytes without touching `package:image` / `compute`.
-class _FakeStitchRenderer implements StitchImageRenderer {
-  const _FakeStitchRenderer();
-  @override
-  Future<Uint8List> render(StitchRenderRequest request) async {
-    return Uint8List.fromList(const [1, 2, 3]);
   }
 }
 
@@ -111,9 +100,6 @@ void main() {
           importedImagesProvider(
             ImageImportSessionKind.grid,
           ).overrideWithValue(images),
-          stitchImageRendererProvider.overrideWithValue(
-            const _FakeStitchRenderer(),
-          ),
           gridImageRendererProvider.overrideWithValue(
             const _FakeGridRenderer(),
           ),
@@ -121,7 +107,7 @@ void main() {
       );
     }
 
-    test('routes through StitchExportSource when kind=stitch', () async {
+    test('routes through StitchRenderExportSource when kind=stitch', () async {
       final container = containerWith([_fakeImage('a'), _fakeImage('b')]);
       addTearDown(container.dispose);
       container.read(currentExportSourceKindProvider.notifier).state =
@@ -133,7 +119,7 @@ void main() {
 
       expect(result, isA<SaveSuccess>());
       expect(repo.lastRequest, isNotNull);
-      expect(repo.lastRequest!.source, isA<StitchExportSource>());
+      expect(repo.lastRequest!.source, isA<StitchRenderExportSource>());
     });
 
     test('routes through GridExportSource when kind=grid', () async {

@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:developer' show Timeline;
+import 'dart:developer' show TimelineTask;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../grid/presentation/providers/grid_editor_provider.dart';
+import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
 import '../../../long_stitch/presentation/providers/stitch_editor_provider.dart';
 import 'export_controller.dart';
 import 'export_dispatch.dart';
@@ -23,13 +24,9 @@ const Duration kPreviewDebounce = Duration(milliseconds: 300);
 ///
 /// Owns:
 /// * Debounce timer (300 ms) so slider drags don't churn the isolate
-/// * `_cachedSource` + `_cachedEditorStateHash` — source bytes are
-///   re-rendered from the editor only when the editor's state hash
-///   changes, so re-evaluations triggered by watermark / format /
-///   quality changes reuse the same source.
-/// * `_inFlightToken` — single-flight guard. Each scheduled render
-///   bumps the token so a stale completion can't overwrite a newer
-///   state.
+/// * An editor-state keyed source cache for the grid byte pipeline.
+/// * A single in-flight render, with only the latest debounced request
+///   queued. The generation token rejects stale results.
 ///
 /// Exposes [PreviewState] (sealed) — not `AsyncValue<PreviewState>` —
 /// per PRD §D1: the sealed variants already cover loading / ready /
@@ -39,28 +36,22 @@ const Duration kPreviewDebounce = Duration(milliseconds: 300);
 /// **AutoDispose ownership**: the controller is autoDispose so that
 /// once the consumer ([PreviewCard]) is unmounted (user pops
 /// `/export` back to `/stitch` or `/grid`), the 6 `ref.listen`
-/// callbacks, the debounce timer, `_cachedSource`, and the
+/// callbacks, the debounce timer, cached grid sources, and the
 /// `_lastRenderedKey` bookkeeping are all released. Without
 /// autoDispose, slider changes in the editors would keep firing the
-/// controller's listeners (silently re-running the expensive
-/// `stitch/gridEditorControllerProvider.render()` + isolate hop in
-/// the background) for an offscreen page. `processedBytesCacheProvider`
+/// controller's listeners and request rendering for an offscreen
+/// page. `processedBytesCacheProvider`
 /// is intentionally NOT autoDispose so a re-visit can still hit the
 /// cache and return [PreviewReady] immediately — see the provider
 /// dartdoc on [previewControllerProvider] for the full rationale.
 class PreviewController extends AutoDisposeNotifier<PreviewState> {
   Timer? _debounce;
   int _inFlightToken = 0;
+  bool _rendering = false;
+  bool _renderQueued = false;
 
-  // ---- source-bytes cache (`editor.state.hashCode` → bytes) -------------
-
-  /// Bytes pulled from the active editor's renderer. Keyed by the
-  /// editor state's `hashCode` so re-evaluations for non-editor
-  /// changes (watermark / format / quality) reuse the same source
-  /// instead of re-running the (expensive) stitch / grid render.
-  List<Uint8List>? _cachedSource;
-  int? _cachedEditorStateHash;
-  ExportSourceKind? _cachedSourceKind;
+  List<Uint8List>? _cachedGridSource;
+  int? _cachedGridStateHash;
 
   /// Cache key of the last successfully rendered output. Lets the
   /// "save-paused → unpaused" flow decide whether to re-render or
@@ -87,6 +78,8 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     ref.onDispose(() {
       _debounce?.cancel();
       _debounce = null;
+      _renderQueued = false;
+      _inFlightToken++;
     });
 
     // Synchronously decide the initial state from the editor + cache.
@@ -166,9 +159,8 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     final s = state;
     if (s is PreviewLoading || s is PreviewEmpty) return;
     // Invalidate both caches before firing.
-    _cachedSource = null;
-    _cachedEditorStateHash = null;
-    _cachedSourceKind = null;
+    _cachedGridSource = null;
+    _cachedGridStateHash = null;
     ref.read(processedBytesCacheProvider.notifier).invalidate();
     _lastRenderedKey = null;
     _debounce?.cancel();
@@ -179,17 +171,20 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
 
   void _onIsSavingChanged(bool? prev, bool next) {
     if (!next && prev == true) {
-      // Save just finished. If the current input no longer matches
-      // the last rendered key, fire a render so the preview catches
-      // up with anything the user changed during the pause window.
+      // A paused render can still be loading after inputs return to
+      // the last ready key. Scheduling lets it read the cached result.
       final key = _currentInputKey();
-      if (key != null && key != _lastRenderedKey) {
+      if (state is PreviewLoading || key != _lastRenderedKey) {
         _scheduleRender();
       }
     }
   }
 
   void _scheduleRender() {
+    _inFlightToken++;
+    _renderQueued = false;
+    _debounce?.cancel();
+
     // Pause gate: skip while a save is in flight to keep CPU available
     // for the save's isolate hop.
     if (ref.read(exportControllerProvider).isSaving) return;
@@ -211,7 +206,6 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
       // Editor lost its source (e.g. user cleared the image list while
       // a render was pending). Cancel any pending render and surface
       // Empty immediately.
-      _debounce?.cancel();
       if (state is! PreviewEmpty) state = const PreviewEmpty();
       return;
     }
@@ -219,7 +213,6 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
       state = PreviewLoading(staleBytes: _staleBytesFromState(state));
     }
 
-    _debounce?.cancel();
     _debounce = Timer(kPreviewDebounce, _runRender);
   }
 
@@ -254,8 +247,38 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     }
   }
 
+  bool _restoreCachedPreview(int key) {
+    final cached = ref.read(processedBytesCacheProvider.notifier).read(key);
+    if (cached == null) return false;
+    _renderQueued = false;
+    _lastRenderedKey = key;
+    state = PreviewReady(bytes: cached, totalSizeBytes: _sumLengths(cached));
+    return true;
+  }
+
   Future<void> _runRender() async {
-    final token = ++_inFlightToken;
+    if (ref.read(exportControllerProvider).isSaving) return;
+    if (_rendering) {
+      // A cache hit can restore the preview while obsolete work finishes.
+      final key = _currentInputKey();
+      if (key != null && _restoreCachedPreview(key)) return;
+      _renderQueued = true;
+      return;
+    }
+
+    _rendering = true;
+    try {
+      await _renderPreview(++_inFlightToken);
+    } finally {
+      _rendering = false;
+      if (_renderQueued) {
+        _renderQueued = false;
+        unawaited(_runRender());
+      }
+    }
+  }
+
+  Future<void> _renderPreview(int token) async {
     final kind = ref.read(currentExportSourceKindProvider);
     final editorHash = _activeEditorStateHash(kind);
     if (editorHash == null) {
@@ -274,56 +297,51 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
       quality: quality,
     );
 
-    // Result cache hit — emit Ready synchronously, skip the isolate
-    // hop entirely.
-    final cached = ref
-        .read(processedBytesCacheProvider.notifier)
-        .read(cacheKey);
-    if (cached != null) {
-      _lastRenderedKey = cacheKey;
-      state = PreviewReady(bytes: cached, totalSizeBytes: _sumLengths(cached));
-      return;
-    }
+    if (_restoreCachedPreview(cacheKey)) return;
 
     // Enter loading, preserving stale bytes for crossfade.
     state = PreviewLoading(staleBytes: _staleBytesFromState(state));
 
-    final List<Uint8List> sourceBytes;
-    try {
-      sourceBytes = await _resolveSourceBytes(kind, editorHash);
-    } catch (e) {
-      if (token != _inFlightToken) return;
-      state = PreviewError(
-        message: e.toString(),
-        staleBytes: _staleBytesFromState(state),
-      );
-      return;
-    }
     if (token != _inFlightToken) return;
-
-    final processFn = ref.read(processBytesFnProvider);
     final processed = <Uint8List>[];
     try {
-      for (final src in sourceBytes) {
-        // Per PRD §7: the preview path tags its renderer hop with
-        // `export.preview` so DevTools can attribute time spent to the
-        // preview vs. save (`export.process`) call site.
-        // [processExportBytes] itself intentionally does NOT add a
-        // marker — the wrapping is owned by each caller.
-        Timeline.startSync('export.preview');
-        final Uint8List out;
-        try {
-          out = await processFn(
-            source: src,
-            watermark: watermark,
-            format: format,
-            quality: quality,
-          );
-        } finally {
-          Timeline.finishSync();
-        }
-        if (token != _inFlightToken) return;
-        processed.add(out);
+      switch (kind) {
+        case ExportSourceKind.stitch:
+          final editor = ref.read(stitchEditorControllerProvider);
+          final render = ref.read(renderStitchExportProvider);
+          final timeline = TimelineTask()..start('export.preview');
+          try {
+            processed.add(
+              await render(
+                StitchRenderRequest.fromState(editor),
+                watermark: watermark,
+                format: format,
+                quality: quality,
+              ),
+            );
+          } finally {
+            timeline.finish();
+          }
+        case ExportSourceKind.grid:
+          final sources = await _resolveGridSourceBytes(editorHash, token);
+          if (token != _inFlightToken) return;
+          final process = ref.read(processBytesFnProvider);
+          for (final source in sources) {
+            final timeline = TimelineTask()..start('export.preview');
+            try {
+              processed.add(
+                await process(
+                  source: source,
+                  watermark: watermark,
+                  format: format,
+                  quality: quality,
+                ),
+              );
+            } finally {
+              timeline.finish();
+            }
+            if (token != _inFlightToken) return;
+          }
       }
     } catch (e) {
       if (token != _inFlightToken) return;
@@ -343,32 +361,21 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     );
   }
 
-  /// Pull source bytes from the active editor, reusing `_cachedSource`
-  /// when the editor's state hash hasn't changed.
-  Future<List<Uint8List>> _resolveSourceBytes(
-    ExportSourceKind kind,
+  /// Keeps the grid's encoded source cache until the grid pipeline migrates.
+  Future<List<Uint8List>> _resolveGridSourceBytes(
     int editorHash,
+    int token,
   ) async {
-    if (_cachedSource != null &&
-        _cachedEditorStateHash == editorHash &&
-        _cachedSourceKind == kind) {
-      return _cachedSource!;
+    final cached = _cachedGridSource;
+    if (cached != null && _cachedGridStateHash == editorHash) return cached;
+
+    final bytes = await ref
+        .read(gridEditorControllerProvider.notifier)
+        .renderCells();
+    if (token == _inFlightToken) {
+      _cachedGridSource = bytes;
+      _cachedGridStateHash = editorHash;
     }
-    final List<Uint8List> bytes;
-    switch (kind) {
-      case ExportSourceKind.stitch:
-        final composite = await ref
-            .read(stitchEditorControllerProvider.notifier)
-            .render();
-        bytes = [composite];
-      case ExportSourceKind.grid:
-        bytes = await ref
-            .read(gridEditorControllerProvider.notifier)
-            .renderCells();
-    }
-    _cachedSource = bytes;
-    _cachedEditorStateHash = editorHash;
-    _cachedSourceKind = kind;
     return bytes;
   }
 
@@ -409,13 +416,9 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
 /// and the two editor controllers. Without autoDispose, once the user
 /// pops `/export` back to `/stitch` or `/grid`, the controller (and
 /// those listeners) stays alive — any slider drag in the editors
-/// re-fires the debounced render in the background, running the
-/// expensive `stitch/gridEditorControllerProvider.notifier.render()`
-/// + `compute()` isolate hop for an invisible page and growing
-/// `processedBytesCacheProvider` resident memory by up to ~25-100 MB
-/// per session. autoDispose releases the controller (its timer,
-/// listeners, `_cachedSource`, and `_lastRenderedKey`) the moment the
-/// last consumer is unmounted.
+/// re-fires the debounced render in the background. autoDispose releases
+/// the controller and its timer, listeners, and cached grid sources when
+/// the last consumer unmounts.
 ///
 /// **Why [processedBytesCacheProvider] is intentionally NOT
 /// autoDispose**: dropping the cache on every `/export` un-mount

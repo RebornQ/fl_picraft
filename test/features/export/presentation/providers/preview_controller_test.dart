@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:fl_picraft/features/export/domain/entities/export_format.dart';
+import 'package:fl_picraft/features/export/domain/entities/watermark_config.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_dispatch.dart';
 import 'package:fl_picraft/features/export/presentation/providers/preview_controller.dart';
@@ -16,7 +17,6 @@ import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_prov
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
 import 'package:fl_picraft/features/image_import/presentation/providers/image_import_provider.dart';
-import 'package:fl_picraft/features/long_stitch/data/renderers/stitch_image_renderer.dart';
 import 'package:fl_picraft/features/long_stitch/domain/usecases/stitch_render_request.dart';
 import 'package:fl_picraft/features/long_stitch/presentation/providers/stitch_editor_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,9 +25,8 @@ import 'package:image/image.dart' as img;
 
 /// Provider-level unit tests for [PreviewController].
 ///
-/// Drives the controller through a synchronous [ProcessBytesFn] override
-/// — the production binding uses `compute()` which runs in a real
-/// isolate and ignores `FakeAsync` ticks. Per PRD §D6 / §8.3 we test
+/// Overrides the render functions so `FakeAsync` controls their completion.
+/// The production binding uses a real isolate. Per PRD §D6 / §8.3 we test
 /// debounce / cache / pause / refresh semantics by counting calls into
 /// the fake instead of timing real renderer hops.
 ///
@@ -48,7 +47,7 @@ class _CountingProcessBytesFn {
 
   Future<Uint8List> call({
     required Uint8List source,
-    required dynamic watermark,
+    required WatermarkConfig watermark,
     required ExportFormat format,
     required int quality,
   }) async {
@@ -63,13 +62,19 @@ class _CountingProcessBytesFn {
     }
     return Uint8List.fromList([source.length & 0xFF, callCount & 0xFF]);
   }
-}
 
-class _FakeStitchRenderer implements StitchImageRenderer {
-  const _FakeStitchRenderer();
-  @override
-  Future<Uint8List> render(StitchRenderRequest request) async {
-    return Uint8List.fromList(const [1, 2, 3]);
+  Future<Uint8List> renderStitch(
+    StitchRenderRequest request, {
+    required WatermarkConfig watermark,
+    required ExportFormat format,
+    required int quality,
+  }) {
+    return call(
+      source: request.imageBytes.first,
+      watermark: watermark,
+      format: format,
+      quality: quality,
+    );
   }
 }
 
@@ -106,9 +111,7 @@ ProviderContainer _makeContainer({
   return ProviderContainer(
     overrides: [
       processBytesFnProvider.overrideWithValue(fake.call),
-      stitchImageRendererProvider.overrideWithValue(
-        const _FakeStitchRenderer(),
-      ),
+      renderStitchExportProvider.overrideWithValue(fake.renderStitch),
       gridImageRendererProvider.overrideWithValue(const _FakeGridRenderer()),
       importedImagesProvider(
         ImageImportSessionKind.stitch,
@@ -222,6 +225,40 @@ void main() {
           reason: 'identical-input re-evaluation must be a cache hit',
         );
       });
+    });
+  });
+
+  test('restores a cached preview while an obsolete render is in flight', () {
+    fakeAsync((async) {
+      final fake = _CountingProcessBytesFn();
+      final container = _makeContainer(
+        fake: fake,
+        stitchImages: [_fakeImage('a')],
+      );
+      addTearDown(container.dispose);
+      addTearDown(_keepPreviewAlive(container).close);
+      async.elapse(kPreviewDebounce);
+      final ready = container.read(previewControllerProvider) as PreviewReady;
+
+      final obsolete = Completer<void>();
+      fake.blockUntil = obsolete;
+      final export = container.read(exportControllerProvider.notifier);
+      export.setFormat(ExportFormat.jpg);
+      async.elapse(kPreviewDebounce);
+      expect(fake.callCount, 2);
+      expect(container.read(previewControllerProvider), isA<PreviewLoading>());
+
+      export.setFormat(ExportFormat.png);
+      async.elapse(kPreviewDebounce);
+      final restored =
+          container.read(previewControllerProvider) as PreviewReady;
+      expect(restored.bytes, same(ready.bytes));
+      expect(fake.callCount, 2);
+
+      obsolete.complete();
+      async.flushMicrotasks();
+      expect(container.read(previewControllerProvider), same(restored));
+      expect(fake.callCount, 2);
     });
   });
 
@@ -436,6 +473,62 @@ void main() {
           reason: 'refresh() in Empty has nothing to render',
         );
       });
+    });
+  });
+
+  test('resumes a paused preview that returned to the cached key', () {
+    fakeAsync((async) {
+      final fake = _CountingProcessBytesFn();
+      final container = _makeContainer(
+        fake: fake,
+        stitchImages: [_fakeImage('a')],
+      );
+      addTearDown(container.dispose);
+      addTearDown(_keepPreviewAlive(container).close);
+      async.elapse(kPreviewDebounce);
+      final ready = container.read(previewControllerProvider) as PreviewReady;
+
+      final export = container.read(exportControllerProvider.notifier);
+      export.setFormat(ExportFormat.jpg);
+      export.setFormat(ExportFormat.png);
+      // Simulate a programmatic save while the preview is unsettled.
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      export.state = export.state.copyWith(isSaving: true);
+      async.elapse(kPreviewDebounce);
+      expect(container.read(previewControllerProvider), isA<PreviewLoading>());
+
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      export.state = export.state.copyWith(isSaving: false);
+      async.elapse(kPreviewDebounce);
+      final resumed = container.read(previewControllerProvider) as PreviewReady;
+      expect(resumed.bytes, same(ready.bytes));
+      expect(fake.callCount, 1);
+    });
+  });
+
+  test('an obsolete render cannot become ready during the debounce', () {
+    fakeAsync((async) {
+      final first = Completer<void>();
+      final fake = _CountingProcessBytesFn()..blockUntil = first;
+      final container = _makeContainer(
+        fake: fake,
+        stitchImages: [_fakeImage('a')],
+      );
+      addTearDown(container.dispose);
+      addTearDown(_keepPreviewAlive(container).close);
+
+      async.elapse(kPreviewDebounce);
+      expect(fake.callCount, 1);
+      container
+          .read(exportControllerProvider.notifier)
+          .setFormat(ExportFormat.jpg);
+      first.complete();
+      async.flushMicrotasks();
+
+      expect(container.read(previewControllerProvider), isA<PreviewLoading>());
+      async.elapse(kPreviewDebounce);
+      expect(fake.callCount, 2);
+      expect(container.read(previewControllerProvider), isA<PreviewReady>());
     });
   });
 

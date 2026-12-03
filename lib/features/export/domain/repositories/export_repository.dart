@@ -13,7 +13,7 @@ abstract class ExportRepository {
   /// Compose, encode, and persist the request's source to the
   /// platform-native destination.
   ///
-  /// For [StitchExportSource] returns a single [SaveResult].
+  /// Stitch sources return a single [SaveResult].
   /// For [GridExportSource] returns a single aggregate result — the
   /// `count` field on [SaveSuccess] reflects how many cells were
   /// saved; any failure short-circuits and surfaces [SaveFailure].

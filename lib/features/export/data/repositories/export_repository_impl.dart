@@ -1,4 +1,4 @@
-import 'dart:developer' show Timeline;
+import 'dart:developer' show Timeline, TimelineTask;
 
 import 'package:flutter/foundation.dart';
 
@@ -8,6 +8,7 @@ import '../../domain/entities/export_request.dart';
 import '../../domain/entities/export_source.dart';
 import '../../domain/entities/save_result.dart';
 import '../../domain/repositories/export_repository.dart';
+import '../../domain/usecases/render_stitch_export.dart';
 import '../../domain/usecases/suggested_name.dart';
 import '../datasources/batch_persist_adapter.dart';
 import '../datasources/file_dialog_save_datasource.dart';
@@ -34,9 +35,7 @@ typedef PersistAdapter =
 /// the new per-format encoder and a platform-dispatching save adapter.
 ///
 /// Two dispatch surfaces:
-///   * Single-file (stitch) path uses [_persist] internally — kept
-///     intact so the existing `_exportSingle` behavior is byte-
-///     identical post-refactor.
+///   * Single-file (stitch) exports render and write through [_persist].
 ///   * Grid / multi-image path delegates to a [BatchPersistAdapter]
 ///     so the per-platform "1 dialog / 1 download" UX collapses N
 ///     OS confirms into 1 (PRD §05-21-batch-export-all).
@@ -49,25 +48,30 @@ class ExportRepositoryImpl implements ExportRepository {
     GallerySaverDataSource? gallery,
     FileDialogSaveDataSource? fileDialog,
     WebBlobDownloadDataSource? webDownload,
+    RenderStitchExport? renderStitch,
     @visibleForTesting BatchPersistAdapter? batchAdapter,
     @visibleForTesting PersistAdapter? persistOverride,
   }) : _gallery = gallery ?? const GallerySaverDataSource(),
        _fileDialog = fileDialog ?? const FileDialogSaveDataSource(),
        _webDownload = webDownload ?? const WebBlobDownloadDataSource(),
        _batchAdapter = batchAdapter ?? defaultBatchPersistAdapter(),
+       _renderStitch = renderStitch,
        _persistOverride = persistOverride;
 
   final GallerySaverDataSource _gallery;
   final FileDialogSaveDataSource _fileDialog;
   final WebBlobDownloadDataSource _webDownload;
   final BatchPersistAdapter _batchAdapter;
+  final RenderStitchExport? _renderStitch;
   final PersistAdapter? _persistOverride;
 
   @override
   Future<SaveResult> exportAndSave(ExportRequest request) async {
     switch (request.source) {
+      case final StitchRenderExportSource source:
+        return _exportSingle(() => _processStitch(source, request), request);
       case StitchExportSource(:final bytes):
-        return _exportSingle(bytes, request);
+        return _exportSingle(() => _processOne(bytes, request), request);
       case GridExportSource(:final cells):
         return _exportGrid(cells, request);
     }
@@ -119,16 +123,37 @@ class ExportRepositoryImpl implements ExportRepository {
   // ---- per-shape pipelines ----------------------------------------------
 
   Future<SaveResult> _exportSingle(
-    Uint8List bytes,
+    Future<Uint8List> Function() render,
     ExportRequest request,
   ) async {
     try {
-      final processed = await _processOne(bytes, request);
+      final processed = await render();
       final name = suggestedName(request.format);
       final result = await _persist(processed, request.format, name);
       return result;
     } catch (e) {
       return SaveFailure(exportFailureMessage(e));
+    }
+  }
+
+  Future<Uint8List> _processStitch(
+    StitchRenderExportSource source,
+    ExportRequest request,
+  ) async {
+    final render = _renderStitch;
+    if (render == null) {
+      throw StateError('Stitch export renderer is not configured.');
+    }
+    final timeline = TimelineTask()..start('export.process');
+    try {
+      return await render(
+        source.request,
+        watermark: request.watermark,
+        format: request.format,
+        quality: request.quality,
+      );
+    } finally {
+      timeline.finish();
     }
   }
 

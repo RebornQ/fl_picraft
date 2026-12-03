@@ -303,6 +303,71 @@ mitigations, in order of cost:
    not just `await fn(input)`. Many `dart:ui` failures only surface on
    the isolate path.
 
+### Contract for encoding a composed raster once
+
+**Scope.** Use the raster pipeline when a file is produced from editor inputs.
+For long stitch, `lib/app/stitch_export_renderer.dart` is the composition
+entry point. It calls the renderer and output operations inside one `compute`
+job on native platforms. Web `compute` executes on the current event loop.
+
+**Signatures.**
+
+```dart
+img.Image composeStitch(StitchRenderRequest request);
+bool drawWatermark(img.Image canvas, WatermarkConfig config);
+Uint8List encodeExportImage(
+  img.Image canvas,
+  ExportFormat format, {
+  int quality = kDefaultExportQuality,
+});
+```
+
+The encoder's optional `quality` defaults to `kDefaultExportQuality`.
+`drawWatermark` mutates the canvas when the watermark can be drawn and returns
+whether the settings and canvas width allow drawing.
+
+**Data contract.** The job receives original bytes, layout options, watermark,
+format and quality. Keep the mutable raster inside the job. Its output is the
+selected format's final bytes. The long-stitch preview and the uncached
+`StitchRenderExportSource` repository path both use `renderStitchExportProvider`.
+When the result cache matches the inputs, pass its bytes to `persistOnly`.
+A cached preview can be restored while a superseded render is still running.
+Only queue behind that render when the current inputs require a new result.
+Existing encoded input entry points delegate to the same pixel operations.
+
+**Error behavior.** Empty or undecodable stitch inputs fail the job. The
+preview reports `PreviewError` and the save path reports `SaveFailure` through
+the existing error translation. Propagate compute failures without scheduling
+a second render on the UI isolate.
+
+**Cases.** A visible watermark draws onto the composed raster before encoding.
+A disabled or blank watermark skips drawing, so rounded PNG corners retain
+alpha. JPG flattens alpha to white and clamps the selected quality during final
+encoding. An intermediate PNG round trip on this path consumes both CPU time
+and a full decode buffer.
+
+**Test assertions.** Exercise the real job via the preview provider and cold
+save, assert equal final bytes for equivalent inputs, and verify that a cache
+hit does not call the renderer. Decode PNG and JPG fixtures to check corner
+alpha or white backing and watermark pixels. The tagged
+`test/benchmarks/export_preview_benchmark_test.dart` harness exercises the
+production preview with cold inputs and a setting change.
+
+**Composition example.** The final encode belongs after all pixel operations.
+
+```dart
+// Re-encodes a complete intermediate image before applying output options.
+final intermediate = await stitchRenderer.render(request);
+final result = await processExportBytes(
+  source: intermediate, watermark: watermark, format: format, quality: quality,
+);
+
+// Inside the raster job, apply all options before the only encode.
+final canvas = composeStitch(request);
+drawWatermark(canvas, watermark);
+final result = encodeExportImage(canvas, format, quality: quality);
+```
+
 ### Pattern: Batch persistence adapter per platform (3-file conditional import for web composer)
 
 > Captured from `05-21-batch-export-all`.

@@ -46,12 +46,9 @@ class StitchRenderRequest {
 
   /// Convenience: build from the editor state.
   ///
-  /// The stitch renderer always produces a working PNG (with optional
-  /// JPEG fallback for the legacy direct-export path); the final
-  /// user-visible format is decided by [encodeForExport] inside the
-  /// export pipeline, not here. Defaults stay PNG / quality 92 so
-  /// any caller that bypasses the export pipeline still gets a
-  /// reasonable output.
+  /// The format and quality defaults apply to direct renderer calls.
+  /// The export screen passes its selected format and quality to the
+  /// final encoder after composing the canvas.
   factory StitchRenderRequest.fromState(
     StitchEditorState state, {
     StitchExportFormat format = StitchExportFormat.png,
