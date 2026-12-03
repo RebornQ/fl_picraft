@@ -1,0 +1,166 @@
+import 'dart:async';
+import 'dart:developer' show Timeline;
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
+
+import '../features/export/data/image_encoder.dart';
+import '../features/export/data/watermark_renderer.dart';
+import '../features/export/domain/entities/export_format.dart';
+import '../features/export/domain/entities/watermark_config.dart';
+import '../features/export/domain/usecases/render_grid_export.dart';
+import '../features/grid/data/renderers/grid_image_renderer.dart';
+
+/// Connects the grid pixel renderer to the shared export operations.
+class GridExportRenderer implements RenderGridExport {
+  const GridExportRenderer();
+
+  @override
+  Future<List<Uint8List>> renderPreview(GridExportJob job) =>
+      compute(_renderPreview, job, debugLabel: 'grid.export.preview');
+
+  @override
+  Future<GridExportSession> open(GridExportJob job) async {
+    if (kIsWeb) return _LocalGridExportSession(_GridExportRasterizer(job));
+    return _NativeGridExportSession.open(job);
+  }
+}
+
+List<Uint8List> _renderPreview(GridExportJob job) {
+  final rasterizer = _GridExportRasterizer(job);
+  return [
+    for (var i = 0; i < rasterizer.grid.cellCount; i++)
+      rasterizer.renderCell(i),
+  ];
+}
+
+class _GridExportRasterizer {
+  _GridExportRasterizer(GridExportJob job)
+    : grid = prepareGrid(job.source),
+      _watermark = job.watermark,
+      _format = job.format,
+      _quality = job.quality;
+
+  final PreparedGrid grid;
+  final WatermarkConfig _watermark;
+  final ExportFormat _format;
+  final int _quality;
+
+  Uint8List renderCell(int index) {
+    var canvas = grid.renderCell(index);
+    // The old intermediate PNG converted these formats to 8-bit before
+    // watermark blending. Preserve that pixel behavior without a codec pass.
+    if ((canvas.isHdrFormat && canvas.format != img.Format.uint16) ||
+        (canvas.bitsPerChannel < 8 &&
+            !canvas.hasPalette &&
+            canvas.numChannels > 1)) {
+      canvas = canvas.convert(format: img.Format.uint8);
+    }
+    Timeline.timeSync(
+      'grid.watermark',
+      () => drawWatermark(canvas, _watermark),
+    );
+    return Timeline.timeSync(
+      'grid.encode',
+      () => encodeExportImage(canvas, _format, quality: _quality),
+    );
+  }
+}
+
+// Web cannot use Dart isolates. Keep the prepared base for the next pull
+// and release it when the ZIP adapter completes or aborts.
+class _LocalGridExportSession implements GridExportSession {
+  _LocalGridExportSession(this._rasterizer);
+
+  _GridExportRasterizer? _rasterizer;
+
+  @override
+  Future<Uint8List> renderCell(int index) async {
+    final rasterizer = _rasterizer;
+    if (rasterizer == null) throw StateError('Grid export session is closed.');
+    return rasterizer.renderCell(index);
+  }
+
+  @override
+  Future<void> close() async {
+    _rasterizer = null;
+  }
+}
+
+/// One native worker owns the prepared base and answers only adapter pulls.
+class _NativeGridExportSession implements GridExportSession {
+  _NativeGridExportSession(
+    this._worker,
+    this._replies,
+    this._messages,
+    this._commands,
+  );
+
+  final Isolate _worker;
+  final ReceivePort _replies;
+  final StreamIterator<Object?> _messages;
+  final SendPort _commands;
+  bool _closed = false;
+
+  static Future<_NativeGridExportSession> open(GridExportJob job) async {
+    final replies = ReceivePort();
+    final messages = StreamIterator<Object?>(replies);
+    Isolate? worker;
+    try {
+      worker = await Isolate.spawn(
+        _serveCells,
+        (job: job, replies: replies.sendPort),
+        onError: replies.sendPort,
+        onExit: replies.sendPort,
+        debugName: 'grid.export.save',
+      );
+      final commands = await _readReply<SendPort>(messages);
+      return _NativeGridExportSession(worker, replies, messages, commands);
+    } catch (_) {
+      worker?.kill(priority: Isolate.immediate);
+      replies.close();
+      await messages.cancel();
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Uint8List> renderCell(int index) async {
+    if (_closed) throw StateError('Grid export session is closed.');
+    _commands.send(index);
+    return _readReply<Uint8List>(_messages);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _worker.kill(priority: Isolate.immediate);
+    _replies.close();
+    await _messages.cancel();
+  }
+}
+
+void _serveCells(({GridExportJob job, SendPort replies}) args) {
+  final rasterizer = _GridExportRasterizer(args.job);
+  final replies = args.replies;
+  final commands = ReceivePort();
+  commands.listen((index) {
+    replies.send(rasterizer.renderCell(index as int));
+  });
+  replies.send(commands.sendPort);
+}
+
+Future<T> _readReply<T extends Object>(StreamIterator<Object?> messages) async {
+  if (await messages.moveNext()) {
+    final reply = messages.current;
+    if (reply is T) return reply;
+    if (reply case [final String error, final String stack]) {
+      throw RemoteError(error, stack);
+    }
+  }
+  // The worker can exit without a reply. Fail the current pull rather
+  // than leaving the batch adapter waiting on a dead worker.
+  throw StateError('Grid export worker stopped.');
+}

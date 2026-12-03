@@ -4,16 +4,14 @@ import 'dart:typed_data';
 import 'package:fake_async/fake_async.dart';
 import 'package:fl_picraft/features/export/domain/entities/export_format.dart';
 import 'package:fl_picraft/features/export/domain/entities/watermark_config.dart';
+import 'package:fl_picraft/features/export/domain/usecases/render_grid_export.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_dispatch.dart';
 import 'package:fl_picraft/features/export/presentation/providers/preview_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/preview_state.dart';
-import 'package:fl_picraft/features/export/presentation/providers/process_bytes_fn.dart';
+import 'package:fl_picraft/features/export/presentation/providers/export_renderers.dart';
 import 'package:fl_picraft/features/export/presentation/providers/processed_bytes_cache.dart';
 import 'package:fl_picraft/features/export/presentation/providers/watermark_config_provider.dart';
-import 'package:fl_picraft/features/grid/data/renderers/grid_image_renderer.dart';
-import 'package:fl_picraft/features/grid/domain/usecases/grid_render_request.dart';
-import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_provider.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
 import 'package:fl_picraft/features/image_import/presentation/providers/image_import_provider.dart';
@@ -36,7 +34,7 @@ import 'package:image/image.dart' as img;
 /// pump and the FakeAsync ↔ AsyncNotifier scheduler interaction would
 /// produce flaky pending-timer teardown errors otherwise.
 
-class _CountingProcessBytesFn {
+class _CountingStitchRenderer {
   int callCount = 0;
   Object? errorToThrow;
 
@@ -45,8 +43,8 @@ class _CountingProcessBytesFn {
   /// observe the controller's [PreviewLoading] state.
   Completer<void>? blockUntil;
 
-  Future<Uint8List> call({
-    required Uint8List source,
+  Future<Uint8List> renderStitch(
+    StitchRenderRequest request, {
     required WatermarkConfig watermark,
     required ExportFormat format,
     required int quality,
@@ -60,33 +58,30 @@ class _CountingProcessBytesFn {
     if (errorToThrow != null) {
       throw errorToThrow!;
     }
-    return Uint8List.fromList([source.length & 0xFF, callCount & 0xFF]);
-  }
-
-  Future<Uint8List> renderStitch(
-    StitchRenderRequest request, {
-    required WatermarkConfig watermark,
-    required ExportFormat format,
-    required int quality,
-  }) {
-    return call(
-      source: request.imageBytes.first,
-      watermark: watermark,
-      format: format,
-      quality: quality,
-    );
+    return Uint8List.fromList([
+      request.imageBytes.first.length & 0xFF,
+      callCount & 0xFF,
+    ]);
   }
 }
 
-class _FakeGridRenderer implements GridImageRenderer {
-  const _FakeGridRenderer();
+class _DelayedGridRenderer implements RenderGridExport {
+  final jobs = <GridExportJob>[];
+  final results = <Completer<List<Uint8List>>>[];
+
   @override
-  Future<List<Uint8List>> render(GridRenderRequest request) async {
-    return [
-      Uint8List.fromList(const [10]),
-      Uint8List.fromList(const [20]),
-    ];
+  Future<List<Uint8List>> renderPreview(GridExportJob job) {
+    jobs.add(job);
+    final result = Completer<List<Uint8List>>();
+    results.add(result);
+    return result.future;
   }
+
+  @override
+  Future<GridExportSession> open(GridExportJob job) async =>
+      throw UnsupportedError(
+        'Preview should render a batch, not open a session',
+      );
 }
 
 ImportedImage _fakeImage(String path) {
@@ -104,15 +99,16 @@ ImportedImage _fakeImage(String path) {
 }
 
 ProviderContainer _makeContainer({
-  required _CountingProcessBytesFn fake,
+  required _CountingStitchRenderer fake,
   List<ImportedImage> stitchImages = const [],
   List<ImportedImage> gridImages = const [],
+  RenderGridExport? gridRenderer,
 }) {
   return ProviderContainer(
     overrides: [
-      processBytesFnProvider.overrideWithValue(fake.call),
       renderStitchExportProvider.overrideWithValue(fake.renderStitch),
-      gridImageRendererProvider.overrideWithValue(const _FakeGridRenderer()),
+      if (gridRenderer != null)
+        gridExportRendererProvider.overrideWithValue(gridRenderer),
       importedImagesProvider(
         ImageImportSessionKind.stitch,
       ).overrideWithValue(stitchImages),
@@ -146,7 +142,7 @@ void main() {
   group('PreviewController — debounce', () {
     test('5 config changes within 300 ms trigger exactly one render', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],
@@ -187,7 +183,7 @@ void main() {
   group('PreviewController — result cache', () {
     test('second render with identical inputs hits cache (no fake call)', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],
@@ -230,7 +226,7 @@ void main() {
 
   test('restores a cached preview while an obsolete render is in flight', () {
     fakeAsync((async) {
-      final fake = _CountingProcessBytesFn();
+      final fake = _CountingStitchRenderer();
       final container = _makeContainer(
         fake: fake,
         stitchImages: [_fakeImage('a')],
@@ -262,10 +258,51 @@ void main() {
     });
   });
 
+  test('grid preview queues only the latest configuration during a batch', () {
+    fakeAsync((async) {
+      final grid = _DelayedGridRenderer();
+      final container = _makeContainer(
+        fake: _CountingStitchRenderer(),
+        gridImages: [_fakeImage('grid')],
+        gridRenderer: grid,
+      );
+      addTearDown(container.dispose);
+      container.read(currentExportSourceKindProvider.notifier).state =
+          ExportSourceKind.grid;
+      addTearDown(_keepPreviewAlive(container).close);
+      async.elapse(kPreviewDebounce);
+      expect(grid.jobs.single.format, ExportFormat.png);
+
+      final exporter = container.read(exportControllerProvider.notifier);
+      exporter.setFormat(ExportFormat.jpg);
+      exporter.setQuality(55);
+      async.elapse(kPreviewDebounce);
+      expect(grid.jobs, hasLength(1));
+
+      grid.results.first.complete([
+        Uint8List.fromList([0]),
+      ]);
+      async.flushMicrotasks();
+      expect(container.read(previewControllerProvider), isA<PreviewLoading>());
+      expect(grid.jobs, hasLength(2));
+      expect(grid.jobs.last.format, ExportFormat.jpg);
+      expect(grid.jobs.last.quality, 55);
+
+      final newest = [
+        Uint8List.fromList([1]),
+        Uint8List.fromList([2]),
+      ];
+      grid.results.last.complete(newest);
+      async.flushMicrotasks();
+      final ready = container.read(previewControllerProvider) as PreviewReady;
+      expect(ready.bytes, same(newest));
+    });
+  });
+
   group('PreviewController — pause-while-saving gate', () {
     test('config changes during isSaving=true do not trigger render', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],
@@ -318,7 +355,7 @@ void main() {
   group('PreviewController — error propagation', () {
     test('fake throw → state becomes PreviewError', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn()
+        final fake = _CountingStitchRenderer()
           ..errorToThrow = StateError('boom');
         final container = _makeContainer(
           fake: fake,
@@ -341,7 +378,7 @@ void main() {
 
     test('error after a successful render carries stale bytes', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],
@@ -373,7 +410,7 @@ void main() {
   group('PreviewController — refresh() semantics', () {
     test('refresh() during PreviewLoading is ignored', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         // Pause the first fakeFn call so the controller stays in
         // PreviewLoading while we attempt the refresh().
         final pause = Completer<void>();
@@ -417,7 +454,7 @@ void main() {
 
     test('refresh() in PreviewReady bypasses cache and re-renders', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],
@@ -448,7 +485,7 @@ void main() {
 
     test('refresh() in PreviewEmpty is ignored', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           // No images for either editor — state is PreviewEmpty.
@@ -478,7 +515,7 @@ void main() {
 
   test('resumes a paused preview that returned to the cached key', () {
     fakeAsync((async) {
-      final fake = _CountingProcessBytesFn();
+      final fake = _CountingStitchRenderer();
       final container = _makeContainer(
         fake: fake,
         stitchImages: [_fakeImage('a')],
@@ -509,7 +546,7 @@ void main() {
   test('an obsolete render cannot become ready during the debounce', () {
     fakeAsync((async) {
       final first = Completer<void>();
-      final fake = _CountingProcessBytesFn()..blockUntil = first;
+      final fake = _CountingStitchRenderer()..blockUntil = first;
       final container = _makeContainer(
         fake: fake,
         stitchImages: [_fakeImage('a')],
@@ -535,7 +572,7 @@ void main() {
   group('PreviewController — empty / source switching', () {
     test('no images → PreviewEmpty, fake never called', () {
       fakeAsync((async) {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(fake: fake);
         addTearDown(container.dispose);
         final sub = _keepPreviewAlive(container);
@@ -571,7 +608,7 @@ void main() {
       'cache-hit on first build → first emitted state is PreviewReady (no Empty/Loading flash)',
       () {
         fakeAsync((async) {
-          final fake = _CountingProcessBytesFn();
+          final fake = _CountingStitchRenderer();
           final container = _makeContainer(
             fake: fake,
             stitchImages: [_fakeImage('a')],
@@ -645,7 +682,7 @@ void main() {
       'no source on first build → first emitted state is PreviewEmpty (sanity)',
       () {
         fakeAsync((async) {
-          final fake = _CountingProcessBytesFn();
+          final fake = _CountingStitchRenderer();
           final container = _makeContainer(fake: fake /* no images */);
           addTearDown(container.dispose);
           final sub = _keepPreviewAlive(container);
@@ -671,7 +708,7 @@ void main() {
       'has source + cache miss on first build → first emitted state is PreviewLoading (NOT Empty)',
       () {
         fakeAsync((async) {
-          final fake = _CountingProcessBytesFn();
+          final fake = _CountingStitchRenderer();
           final container = _makeContainer(
             fake: fake,
             stitchImages: [_fakeImage('a')],
@@ -715,7 +752,7 @@ void main() {
         'input key change after PreviewReady immediately transitions to PreviewLoading (no 300 ms wait)',
         () {
           fakeAsync((async) {
-            final fake = _CountingProcessBytesFn();
+            final fake = _CountingStitchRenderer();
             final container = _makeContainer(
               fake: fake,
               stitchImages: [_fakeImage('a')],
@@ -803,7 +840,7 @@ void main() {
       'controller is released on unmount and cache survives — re-mount returns '
       'PreviewReady from cache without invoking processFn',
       () async {
-        final fake = _CountingProcessBytesFn();
+        final fake = _CountingStitchRenderer();
         final container = _makeContainer(
           fake: fake,
           stitchImages: [_fakeImage('a')],

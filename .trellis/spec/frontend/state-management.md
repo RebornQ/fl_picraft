@@ -567,62 +567,41 @@ test('selectMovieSubtitleMode emits once with both fields updated', () {
 
 **Reference**: `lib/features/long_stitch/presentation/providers/stitch_editor_provider.dart` — `toggleOrientation` / `selectMovieSubtitleMode` / `selectNormalMode`; covered by `test/features/long_stitch/presentation/providers/stitch_editor_provider_atomic_setters_test.dart`.
 
-### Pattern: Inject isolate-bound functions through a typedef + Provider for testability
+### Pattern: Inject isolate-bound renderers through a Provider for testability
 
-**Problem**: A controller depends on a function that hops to a background isolate via
-`compute(...)`. Production callers want the real isolate hop; tests want a synchronous fake
-so `FakeAsync` can advance the debounce / cache / pause-gate timeline and assertion helpers
-can count calls. Calling the production function directly from the controller makes both
-goals impossible:
+**Problem**: A controller depends on a renderer that uses `compute(...)` or a
+separate isolate. Production needs real background work on native platforms.
+`FakeAsync` needs a fake that completes without starting an isolate so a test
+can drive debouncing, cache hits and stale result handling.
 
-- `FakeAsync` cannot advance time inside a real isolate
-- The Flutter binding is not initialized in unit tests, so `compute` throws (or you rely
-  on a fallback to sync, which defeats the test's intent of asserting "the controller
-  called the function exactly once")
-
-**Solution**: Define a `typedef` for the function signature and expose a `Provider` that
-returns the production implementation. The controller reads the function through the
-provider; tests `overrideWithValue` a synchronous fake.
+**Solution**: Bind the production renderer through a provider. Use a function
+typedef for one operation (`RenderStitchExport`) or an interface for a set of
+related operations (`RenderGridExport` has preview and save-session methods).
+Controllers read the provider, and tests use `overrideWithValue` for a fake.
+Keep separate integration tests on the actual renderer.
 
 ```dart
-// lib/features/export/data/preview_renderer.dart
-typedef ProcessBytesFn = Future<Uint8List> Function({
-  required Uint8List source,
-  required WatermarkConfig watermark,
-  required ExportFormat format,
-  required int quality,
+// lib/features/export/presentation/providers/export_renderers.dart
+final renderStitchExportProvider = Provider<RenderStitchExport>((ref) {
+  return renderStitchExport;
 });
 
-Future<Uint8List> processExportBytes({...}) async {
-  // Real implementation: compute(_processExportInIsolate, _ProcessExportRequest(...))
-}
-
-// lib/features/export/presentation/providers/process_bytes_fn.dart
-final processBytesFnProvider = Provider<ProcessBytesFn>((_) => processExportBytes);
-
-// In the controller — never call processExportBytes directly
-final processFn = ref.read(processBytesFnProvider);
-final bytes = await processFn(source: src, watermark: wm, format: fmt, quality: q);
-
-// In the test — override with a synchronous, counted fake
-var callCount = 0;
-ProviderScope(
-  overrides: [
-    processBytesFnProvider.overrideWithValue(({required source, required watermark,
-        required format, required quality}) async {
-      callCount++;
-      return Uint8List.fromList([1, 2, 3]);
-    }),
-  ],
-  child: ...,
+// In the preview controller
+final render = ref.read(renderStitchExportProvider);
+final bytes = await render(
+  request, watermark: watermark, format: format, quality: quality,
 );
-// Now `FakeAsync` can advance debounce timers; `callCount` proves dedup works.
+
+// In the test: count requests without dispatching an isolate.
+renderStitchExportProvider.overrideWithValue((
+  request, {required watermark, required format, required quality}
+) async {
+  callCount++;
+  return Uint8List.fromList([1, 2, 3]);
+});
 ```
 
-**When to use**: any controller whose hot path goes through `compute()`, `Isolate.spawn`,
-or other isolation-bound primitives that defeat `FakeAsync`.
-
-**Reference**: `lib/features/export/presentation/providers/process_bytes_fn.dart`;
+**Reference**: `lib/features/export/presentation/providers/export_renderers.dart`;
 `test/features/export/presentation/providers/preview_controller_test.dart`.
 
 ### Pattern: `NotifierProvider<SealedState>` when the sealed already owns loading/error

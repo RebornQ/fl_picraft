@@ -4,13 +4,15 @@ import 'dart:developer' show TimelineTask;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../grid/domain/usecases/grid_render_request.dart';
 import '../../../grid/presentation/providers/grid_editor_provider.dart';
 import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
 import '../../../long_stitch/presentation/providers/stitch_editor_provider.dart';
+import '../../domain/usecases/render_grid_export.dart';
 import 'export_controller.dart';
 import 'export_dispatch.dart';
 import 'preview_state.dart';
-import 'process_bytes_fn.dart';
+import 'export_renderers.dart';
 import 'processed_bytes_cache.dart';
 import 'watermark_config_provider.dart';
 
@@ -24,7 +26,6 @@ const Duration kPreviewDebounce = Duration(milliseconds: 300);
 ///
 /// Owns:
 /// * Debounce timer (300 ms) so slider drags don't churn the isolate
-/// * An editor-state keyed source cache for the grid byte pipeline.
 /// * A single in-flight render, with only the latest debounced request
 ///   queued. The generation token rejects stale results.
 ///
@@ -36,8 +37,8 @@ const Duration kPreviewDebounce = Duration(milliseconds: 300);
 /// **AutoDispose ownership**: the controller is autoDispose so that
 /// once the consumer ([PreviewCard]) is unmounted (user pops
 /// `/export` back to `/stitch` or `/grid`), the 6 `ref.listen`
-/// callbacks, the debounce timer, cached grid sources, and the
-/// `_lastRenderedKey` bookkeeping are all released. Without
+/// callbacks, the debounce timer, and the `_lastRenderedKey`
+/// bookkeeping are all released. Without
 /// autoDispose, slider changes in the editors would keep firing the
 /// controller's listeners and request rendering for an offscreen
 /// page. `processedBytesCacheProvider`
@@ -49,9 +50,6 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
   int _inFlightToken = 0;
   bool _rendering = false;
   bool _renderQueued = false;
-
-  List<Uint8List>? _cachedGridSource;
-  int? _cachedGridStateHash;
 
   /// Cache key of the last successfully rendered output. Lets the
   /// "save-paused → unpaused" flow decide whether to re-render or
@@ -146,9 +144,8 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
 
   // ---- public API -------------------------------------------------------
 
-  /// Force a re-render, bypassing both the editor-state cache (re-pull
-  /// source) and the result cache (re-run watermark + encode). Skips
-  /// the 300 ms debounce — fires immediately.
+  /// Force a re-render, bypassing the result cache and the 300 ms
+  /// debounce.
   ///
   /// Per PRD §5 (refresh semantics) ignored when:
   /// * State is [PreviewLoading] — avoids stacking isolate tasks.
@@ -158,9 +155,6 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
   void refresh() {
     final s = state;
     if (s is PreviewLoading || s is PreviewEmpty) return;
-    // Invalidate both caches before firing.
-    _cachedGridSource = null;
-    _cachedGridStateHash = null;
     ref.read(processedBytesCacheProvider.notifier).invalidate();
     _lastRenderedKey = null;
     _debounce?.cancel();
@@ -303,45 +297,32 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
     state = PreviewLoading(staleBytes: _staleBytesFromState(state));
 
     if (token != _inFlightToken) return;
-    final processed = <Uint8List>[];
+    final List<Uint8List> processed;
+    final timeline = TimelineTask()..start('export.preview');
     try {
       switch (kind) {
         case ExportSourceKind.stitch:
           final editor = ref.read(stitchEditorControllerProvider);
           final render = ref.read(renderStitchExportProvider);
-          final timeline = TimelineTask()..start('export.preview');
-          try {
-            processed.add(
-              await render(
-                StitchRenderRequest.fromState(editor),
-                watermark: watermark,
-                format: format,
-                quality: quality,
-              ),
-            );
-          } finally {
-            timeline.finish();
-          }
+          processed = [
+            await render(
+              StitchRenderRequest.fromState(editor),
+              watermark: watermark,
+              format: format,
+              quality: quality,
+            ),
+          ];
         case ExportSourceKind.grid:
-          final sources = await _resolveGridSourceBytes(editorHash, token);
-          if (token != _inFlightToken) return;
-          final process = ref.read(processBytesFnProvider);
-          for (final source in sources) {
-            final timeline = TimelineTask()..start('export.preview');
-            try {
-              processed.add(
-                await process(
-                  source: source,
-                  watermark: watermark,
-                  format: format,
-                  quality: quality,
-                ),
-              );
-            } finally {
-              timeline.finish();
-            }
-            if (token != _inFlightToken) return;
-          }
+          final editor = ref.read(gridEditorControllerProvider);
+          final renderer = ref.read(gridExportRendererProvider);
+          processed = await renderer.renderPreview(
+            GridExportJob(
+              source: GridRenderRequest.fromState(editor),
+              watermark: watermark,
+              format: format,
+              quality: quality,
+            ),
+          );
       }
     } catch (e) {
       if (token != _inFlightToken) return;
@@ -350,6 +331,8 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
         staleBytes: _staleBytesFromState(state),
       );
       return;
+    } finally {
+      timeline.finish();
     }
 
     if (token != _inFlightToken) return;
@@ -359,24 +342,6 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
       bytes: processed,
       totalSizeBytes: _sumLengths(processed),
     );
-  }
-
-  /// Keeps the grid's encoded source cache until the grid pipeline migrates.
-  Future<List<Uint8List>> _resolveGridSourceBytes(
-    int editorHash,
-    int token,
-  ) async {
-    final cached = _cachedGridSource;
-    if (cached != null && _cachedGridStateHash == editorHash) return cached;
-
-    final bytes = await ref
-        .read(gridEditorControllerProvider.notifier)
-        .renderCells();
-    if (token == _inFlightToken) {
-      _cachedGridSource = bytes;
-      _cachedGridStateHash = editorHash;
-    }
-    return bytes;
   }
 
   static List<Uint8List>? _staleBytesFromState(PreviewState s) {
@@ -417,7 +382,7 @@ class PreviewController extends AutoDisposeNotifier<PreviewState> {
 /// pops `/export` back to `/stitch` or `/grid`, the controller (and
 /// those listeners) stays alive — any slider drag in the editors
 /// re-fires the debounced render in the background. autoDispose releases
-/// the controller and its timer, listeners, and cached grid sources when
+/// the controller and its timer and listeners when
 /// the last consumer unmounts.
 ///
 /// **Why [processedBytesCacheProvider] is intentionally NOT

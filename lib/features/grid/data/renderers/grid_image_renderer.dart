@@ -35,9 +35,6 @@ class GridImageRenderer {
   /// row-major order (left-to-right, top-to-bottom) matching
   /// [computeGridLayout].
   Future<List<Uint8List>> render(GridRenderRequest request) async {
-    if (request.sourceBytes.isEmpty) {
-      throw StateError('GridImageRenderer: source bytes are empty.');
-    }
     if (_shouldUseIsolate(request)) {
       try {
         return await compute(_renderInIsolate, request);
@@ -58,15 +55,25 @@ class GridImageRenderer {
   }
 }
 
-/// Top-level (i.e. non-closure) render function so it can be the
-/// entry point for [compute].
-///
-/// Wraps the per-cell loop in `Timeline.startSync('grid.cell-render')`
-/// and each cell's PNG encode in `Timeline.startSync('grid.encode')` so
-/// DevTools' performance overlay shows where time goes when a grid
-/// export feels slow.
 List<Uint8List> _renderInIsolate(GridRenderRequest request) {
-  final decoded = img.decodeImage(request.sourceBytes);
+  final grid = prepareGrid(request);
+  final cells = <Uint8List>[];
+  for (var i = 0; i < grid.cellCount; i++) {
+    final cell = grid.renderCell(i);
+    cells.add(Timeline.timeSync('grid.encode', () => img.encodePng(cell)));
+  }
+  return cells;
+}
+
+/// Decodes the base once and prepares the crop and cell layout for a batch.
+PreparedGrid prepareGrid(GridRenderRequest request) {
+  if (request.sourceBytes.isEmpty) {
+    throw StateError('GridImageRenderer: source bytes are empty.');
+  }
+  final decoded = Timeline.timeSync(
+    'grid.decode',
+    () => img.decodeImage(request.sourceBytes),
+  );
   if (decoded == null) {
     throw StateError('GridImageRenderer: failed to decode source image.');
   }
@@ -79,11 +86,14 @@ List<Uint8List> _renderInIsolate(GridRenderRequest request) {
   // user-selected rectangle of aspect `cols / rows` **first**, then
   // slice that rectangle into uniform squares. Default offset / scale
   // → centered cover-fit crop.
-  final cropped = _cropToSelectedRect(
-    decoded,
-    offset: request.sourceOffset,
-    scale: request.sourceScale,
-    targetAspect: targetAspect,
+  final cropped = Timeline.timeSync(
+    'grid.crop',
+    () => _cropToSelectedRect(
+      decoded,
+      offset: request.sourceOffset,
+      scale: request.sourceScale,
+      targetAspect: targetAspect,
+    ),
   );
 
   // Derive the square cellSide from the cropped width and the spacing
@@ -100,79 +110,73 @@ List<Uint8List> _renderInIsolate(GridRenderRequest request) {
     spacing: request.spacing,
   );
 
-  final radius = math.max(0, request.cornerRadius.round());
+  return PreparedGrid._(
+    cropped,
+    layout,
+    math.max(0, request.cornerRadius.round()),
+    request.cellReplacements,
+  );
+}
 
-  final cells = <Uint8List>[];
-  Timeline.startSync('grid.cell-render');
-  try {
-    for (var i = 0; i < layout.rects.length; i++) {
-      final rect = layout.rects[i];
-      if (rect.width <= 0 || rect.height <= 0) {
-        // Degenerate cell (spacing ate the whole axis) — emit a 1x1
-        // transparent placeholder so the output count still matches
-        // the grid size.
-        final blank = img.Image(width: 1, height: 1, numChannels: 4);
-        Timeline.startSync('grid.encode');
-        try {
-          cells.add(Uint8List.fromList(img.encodePng(blank)));
-        } finally {
-          Timeline.finishSync();
-        }
-        continue;
-      }
+/// Batch-scoped raster data. Only the base crop is retained between cells.
+class PreparedGrid {
+  const PreparedGrid._(
+    this._cropped,
+    this._layout,
+    this._radius,
+    this._replacements,
+  );
 
-      // Per-cell replacement dispatch (Subtask C): when an entry for
-      // this index exists, compose the cell from the replacement image
-      // instead of slicing the cropped source.
-      final replacement = request.cellReplacements[i];
-      img.Image cell;
-      if (replacement != null) {
-        cell = _composeReplacementCell(
-          replacement,
-          cellWidth: rect.width,
-          cellHeight: rect.height,
-        );
-      } else {
-        // Map canvas-space rect → cropped-source-space rect 1:1 (the
-        // layout was built against the cropped source's own
-        // dimensions). Clamp width/height defensively in case the
-        // residual at the bottom-right edge would step a pixel past
-        // the cropped bounds.
-        final sx = rect.x;
-        final sy = rect.y;
-        final sw = math.min(rect.width, cropped.width - sx);
-        final sh = math.min(rect.height, cropped.height - sy);
-        if (sw <= 0 || sh <= 0) {
-          final blank = img.Image(
-            width: math.max(1, rect.width),
-            height: math.max(1, rect.height),
-            numChannels: 4,
-          );
-          Timeline.startSync('grid.encode');
-          try {
-            cells.add(Uint8List.fromList(img.encodePng(blank)));
-          } finally {
-            Timeline.finishSync();
-          }
-          continue;
-        }
-        cell = img.copyCrop(cropped, x: sx, y: sy, width: sw, height: sh);
-      }
+  final img.Image _cropped;
+  final GridLayout _layout;
+  final int _radius;
+  final Map<int, CellReplacementBytes> _replacements;
 
-      if (radius > 0) {
-        _applyRoundedCorners(cell, radius: radius);
-      }
-      Timeline.startSync('grid.encode');
-      try {
-        cells.add(Uint8List.fromList(img.encodePng(cell)));
-      } finally {
-        Timeline.finishSync();
-      }
+  int get cellCount => _layout.cellCount;
+
+  /// Composes one independently mutable cell in row-major order.
+  img.Image renderCell(int index) =>
+      Timeline.timeSync('grid.cell-render', () => _renderCell(index));
+
+  img.Image _renderCell(int index) {
+    final rect = _layout.rects[index];
+    if (rect.width <= 0 || rect.height <= 0) {
+      // Spacing consumed the axis. Preserve the number of outputs.
+      return img.Image(width: 1, height: 1, numChannels: 4);
     }
-  } finally {
-    Timeline.finishSync();
+
+    final replacement = _replacements[index];
+    final img.Image cell;
+    if (replacement != null) {
+      cell = _composeReplacementCell(
+        replacement,
+        cellWidth: rect.width,
+        cellHeight: rect.height,
+      );
+    } else {
+      // Layout coordinates map directly to the base crop. Clamp away
+      // any residual from integer rounding at the right and bottom.
+      final width = math.min(rect.width, _cropped.width - rect.x);
+      final height = math.min(rect.height, _cropped.height - rect.y);
+      if (width <= 0 || height <= 0) {
+        return img.Image(
+          width: rect.width,
+          height: rect.height,
+          numChannels: 4,
+        );
+      }
+      cell = img.copyCrop(
+        _cropped,
+        x: rect.x,
+        y: rect.y,
+        width: width,
+        height: height,
+      );
+    }
+
+    if (_radius > 0) _applyRoundedCorners(cell, radius: _radius);
+    return cell;
   }
-  return cells;
 }
 
 /// Compose a single replacement cell from a [CellReplacementBytes]

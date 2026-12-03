@@ -8,6 +8,7 @@ import '../../domain/entities/export_request.dart';
 import '../../domain/entities/export_source.dart';
 import '../../domain/entities/save_result.dart';
 import '../../domain/repositories/export_repository.dart';
+import '../../domain/usecases/render_grid_export.dart';
 import '../../domain/usecases/render_stitch_export.dart';
 import '../../domain/usecases/suggested_name.dart';
 import '../datasources/batch_persist_adapter.dart';
@@ -49,6 +50,7 @@ class ExportRepositoryImpl implements ExportRepository {
     FileDialogSaveDataSource? fileDialog,
     WebBlobDownloadDataSource? webDownload,
     RenderStitchExport? renderStitch,
+    RenderGridExport? renderGrid,
     @visibleForTesting BatchPersistAdapter? batchAdapter,
     @visibleForTesting PersistAdapter? persistOverride,
   }) : _gallery = gallery ?? const GallerySaverDataSource(),
@@ -56,6 +58,7 @@ class ExportRepositoryImpl implements ExportRepository {
        _webDownload = webDownload ?? const WebBlobDownloadDataSource(),
        _batchAdapter = batchAdapter ?? defaultBatchPersistAdapter(),
        _renderStitch = renderStitch,
+       _renderGrid = renderGrid,
        _persistOverride = persistOverride;
 
   final GallerySaverDataSource _gallery;
@@ -63,6 +66,7 @@ class ExportRepositoryImpl implements ExportRepository {
   final WebBlobDownloadDataSource _webDownload;
   final BatchPersistAdapter _batchAdapter;
   final RenderStitchExport? _renderStitch;
+  final RenderGridExport? _renderGrid;
   final PersistAdapter? _persistOverride;
 
   @override
@@ -72,8 +76,15 @@ class ExportRepositoryImpl implements ExportRepository {
         return _exportSingle(() => _processStitch(source, request), request);
       case StitchExportSource(:final bytes):
         return _exportSingle(() => _processOne(bytes, request), request);
+      case final GridRenderExportSource source:
+        return _exportRenderedGrid(source, request);
       case GridExportSource(:final cells):
-        return _exportGrid(cells, request);
+        if (cells.isEmpty) return const SaveFailure('没有可导出的内容');
+        return _persistGrid(
+          total: cells.length,
+          format: request.format,
+          next: (index) => _processOne(cells[index], request),
+        );
     }
   }
 
@@ -97,27 +108,11 @@ class ExportRepositoryImpl implements ExportRepository {
       }
     }
 
-    // Multi-cell cache hit (grid path). Route through the batch
-    // adapter so the platform-specific "1 dialog / 1 download" UX
-    // mirrors the cold path.
-    //
-    // Wrapped in `Timeline.startSync('export.save')` so DevTools shows
-    // the same region for grid batches as for the stitch single-file
-    // path — keeps "save plugin took N ms" triage symmetric across
-    // sources. The adapter is free to add finer-grained subregions
-    // (e.g. `export.zip` for Web) inside its own implementation.
-    final at = DateTime.now();
-    Timeline.startSync('export.save');
-    try {
-      return await _batchAdapter.persistMany(
-        total: processed.length,
-        next: (i) async => i < processed.length ? processed[i] : null,
-        format: format,
-        at: at,
-      );
-    } finally {
-      Timeline.finishSync();
-    }
+    return _persistGrid(
+      total: processed.length,
+      format: format,
+      next: (index) async => processed[index],
+    );
   }
 
   // ---- per-shape pipelines ----------------------------------------------
@@ -157,37 +152,59 @@ class ExportRepositoryImpl implements ExportRepository {
     }
   }
 
-  /// Pull-based grid pipeline. Hands the cells off to the batch
-  /// adapter which decides the memory shape (desktop / mobile stream
-  /// write; web buffer + zip). Per-cell partial-save accounting lives
-  /// inside the adapter so the repo stays platform-agnostic.
-  ///
-  /// Wrapped in `Timeline.startSync('export.save')` for parity with
-  /// the stitch path's `_persist` marker — DevTools timeline shows
-  /// "save plugin took N ms" regardless of which source feeds the
-  /// pipeline. Per-cell `_processOne` calls retain their own
-  /// `export.process` markers via the closure body.
-  Future<SaveResult> _exportGrid(
-    List<Uint8List> cells,
+  Future<SaveResult> _exportRenderedGrid(
+    GridRenderExportSource source,
     ExportRequest request,
   ) async {
-    if (cells.isEmpty) {
-      return const SaveFailure('没有可导出的内容');
-    }
-    final at = DateTime.now();
-    Timeline.startSync('export.save');
+    final job = GridExportJob(
+      source: source.request,
+      watermark: request.watermark,
+      format: request.format,
+      quality: request.quality,
+    );
+    GridExportSession? session;
     try {
-      return await _batchAdapter.persistMany(
-        total: cells.length,
-        next: (i) async {
-          if (i < 0 || i >= cells.length) return null;
-          return _processOne(cells[i], request);
+      return await _persistGrid(
+        total: source.cellCount,
+        format: job.format,
+        next: (index) async {
+          final renderer = _renderGrid;
+          if (renderer == null) {
+            throw StateError('Grid export renderer is not configured.');
+          }
+          // Opening here avoids work until a platform actually requests
+          // bytes (for example, after a desktop folder is selected).
+          final timeline = TimelineTask()..start('export.process');
+          try {
+            final active = session ??= await renderer.open(job);
+            return await active.renderCell(index);
+          } finally {
+            timeline.finish();
+          }
         },
-        format: request.format,
-        at: at,
       );
     } finally {
-      Timeline.finishSync();
+      await session?.close();
+    }
+  }
+
+  /// The adapter decides when to request each output and owns partial
+  /// save accounting. Its `next` calls are sequential and never prefetch.
+  Future<SaveResult> _persistGrid({
+    required int total,
+    required ExportFormat format,
+    required Future<Uint8List> Function(int index) next,
+  }) async {
+    final timeline = TimelineTask()..start('export.save');
+    try {
+      return await _batchAdapter.persistMany(
+        total: total,
+        next: (index) async => index >= 0 && index < total ? next(index) : null,
+        format: format,
+        at: DateTime.now(),
+      );
+    } finally {
+      timeline.finish();
     }
   }
 
@@ -227,7 +244,7 @@ class ExportRepositoryImpl implements ExportRepository {
   /// time when triaging slow exports.
   ///
   /// **Single-file path only** — the grid path goes through
-  /// [_batchAdapter] now, see [_exportGrid] and [persistOnly].
+  /// [_batchAdapter], see [_persistGrid].
   Future<SaveResult> _persist(
     Uint8List bytes,
     ExportFormat format,

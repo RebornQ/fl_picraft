@@ -5,23 +5,7 @@ import '../domain/entities/watermark_config.dart';
 import 'image_encoder.dart';
 import 'watermark_renderer.dart';
 
-/// Signature for the watermark-composite + final-encode stage of the
-/// export pipeline.
-///
-/// Exposed as a typedef so callers (preview controller, save controller)
-/// can inject a synchronous fake in tests — `compute()` runs in a real
-/// isolate and bypasses `FakeAsync`, so unit tests that assert on
-/// debounce / call-count semantics can't drive the production
-/// implementation directly.
-typedef ProcessBytesFn =
-    Future<Uint8List> Function({
-      required Uint8List source,
-      required WatermarkConfig watermark,
-      required ExportFormat format,
-      required int quality,
-    });
-
-/// Production implementation of [ProcessBytesFn].
+/// Applies export settings to an already encoded image supplied by a caller.
 ///
 /// Composes the watermark rasterizer (`05-08-watermark`) and the
 /// per-format encoder into a single isolate hop. Both callees

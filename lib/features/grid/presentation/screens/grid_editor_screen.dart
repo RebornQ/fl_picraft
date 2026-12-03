@@ -122,8 +122,8 @@ Widget _buildControlsPanelChrome(
 /// The body is wrapped in [ImageDropZone] so desktop / web users can
 /// drag-drop a new source image at any point. The FAB sets
 /// [currentExportSourceKindProvider] to [ExportSourceKind.grid] before
-/// navigating so the export controller dispatches its render pipeline
-/// to [GridEditorController.renderCells].
+/// navigating so the export screen takes its render inputs from the grid
+/// editor.
 ///
 /// The bottom nav and surrounding `Scaffold` chrome are owned by the
 /// surrounding `AppShell`; this screen returns only its own `Scaffold`
@@ -274,8 +274,7 @@ class GridEditorScreen extends ConsumerWidget {
 
   void _onExportPressed(BuildContext context, WidgetRef ref) {
     // Mark the export session as "grid-sourced" before navigating so
-    // ExportController.save() dispatches its render pipeline to
-    // GridEditorController.renderCells instead of the stitch path.
+    // the export screen reads the grid editor's snapshot.
     ref.read(currentExportSourceKindProvider.notifier).state =
         ExportSourceKind.grid;
     context.push('/export');

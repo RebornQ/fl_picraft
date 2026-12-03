@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/user_facing_messages.dart';
+import '../../../grid/domain/usecases/grid_render_request.dart';
 import '../../../grid/presentation/providers/grid_editor_provider.dart';
 import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
 import '../../../long_stitch/presentation/providers/stitch_editor_provider.dart';
@@ -13,7 +14,7 @@ import '../../domain/entities/save_result.dart';
 import '../../domain/repositories/export_repository.dart';
 import 'export_dispatch.dart';
 import 'export_state.dart';
-import 'process_bytes_fn.dart';
+import 'export_renderers.dart';
 import 'processed_bytes_cache.dart';
 import 'watermark_config_provider.dart';
 
@@ -22,6 +23,7 @@ import 'watermark_config_provider.dart';
 final exportRepositoryProvider = Provider<ExportRepository>((ref) {
   return ExportRepositoryImpl(
     renderStitch: ref.watch(renderStitchExportProvider),
+    renderGrid: ref.watch(gridExportRendererProvider),
   );
 });
 
@@ -29,8 +31,8 @@ final exportRepositoryProvider = Provider<ExportRepository>((ref) {
 ///
 /// State owned here: format + quality + isSaving (see [ExportState]).
 /// State read from other providers: the watermark config, the
-/// long-stitch editor's render output, the grid editor's cell render
-/// output, and [currentExportSourceKindProvider] to pick which path
+/// long-stitch and grid editor snapshots, and
+/// [currentExportSourceKindProvider] to pick which path
 /// runs. Cross-feature reads go through public providers per
 /// `.trellis/spec/frontend/directory-structure.md` →
 /// "Cross-feature Dependencies".
@@ -113,7 +115,7 @@ class ExportController extends Notifier<ExportState> {
         }
       }
 
-      final source = await _buildSource(kind);
+      final source = _buildSource(kind);
       if (source == null) {
         return const SaveFailure('没有可导出的图片');
       }
@@ -138,7 +140,7 @@ class ExportController extends Notifier<ExportState> {
   /// when the editor has nothing to render so [save] can surface a
   /// uniform "没有可导出的图片" failure regardless of which kind
   /// is active.
-  Future<ExportSource?> _buildSource(ExportSourceKind kind) async {
+  ExportSource? _buildSource(ExportSourceKind kind) {
     switch (kind) {
       case ExportSourceKind.stitch:
         final editor = ref.read(stitchEditorControllerProvider);
@@ -147,10 +149,7 @@ class ExportController extends Notifier<ExportState> {
       case ExportSourceKind.grid:
         final editor = ref.read(gridEditorControllerProvider);
         if (!editor.hasSource) return null;
-        final cells = await ref
-            .read(gridEditorControllerProvider.notifier)
-            .renderCells();
-        return GridExportSource(cells);
+        return GridRenderExportSource(GridRenderRequest.fromState(editor));
     }
   }
 

@@ -9,8 +9,6 @@ import 'package:fl_picraft/features/export/presentation/providers/export_control
 import 'package:fl_picraft/features/export/presentation/providers/export_dispatch.dart';
 import 'package:fl_picraft/features/export/presentation/providers/processed_bytes_cache.dart';
 import 'package:fl_picraft/features/export/presentation/providers/watermark_config_provider.dart';
-import 'package:fl_picraft/features/grid/data/renderers/grid_image_renderer.dart';
-import 'package:fl_picraft/features/grid/domain/usecases/grid_render_request.dart';
 import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_provider.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
@@ -47,6 +45,10 @@ class _CountingRepo implements ExportRepository {
       StitchExportSource() || StitchRenderExportSource() => const SaveSuccess(
         location: '/tmp/test.png',
       ),
+      GridRenderExportSource(:final cellCount) => SaveSuccess(
+        location: '/tmp/test.png',
+        count: cellCount,
+      ),
       GridExportSource(:final cells) => SaveSuccess(
         location: '/tmp/test.png',
         count: cells.length,
@@ -63,16 +65,6 @@ class _CountingRepo implements ExportRepository {
     lastPersistOnlyBytes = processed;
     lastPersistOnlyFormat = format;
     return SaveSuccess(location: '/tmp/test.png', count: processed.length);
-  }
-}
-
-class _FakeGridRenderer implements GridImageRenderer {
-  const _FakeGridRenderer();
-  @override
-  Future<List<Uint8List>> render(GridRenderRequest request) async {
-    return [
-      Uint8List.fromList(const [10]),
-    ];
   }
 }
 
@@ -98,7 +90,6 @@ ProviderContainer _makeContainer({
   return ProviderContainer(
     overrides: [
       exportRepositoryProvider.overrideWithValue(repo),
-      gridImageRendererProvider.overrideWithValue(const _FakeGridRenderer()),
       importedImagesProvider(
         ImageImportSessionKind.stitch,
       ).overrideWithValue(stitchImages),

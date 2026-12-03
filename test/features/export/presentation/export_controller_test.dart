@@ -7,8 +7,7 @@ import 'package:fl_picraft/features/export/domain/entities/save_result.dart';
 import 'package:fl_picraft/features/export/domain/repositories/export_repository.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_dispatch.dart';
-import 'package:fl_picraft/features/grid/data/renderers/grid_image_renderer.dart';
-import 'package:fl_picraft/features/grid/domain/usecases/grid_render_request.dart';
+import 'package:fl_picraft/features/grid/domain/entities/grid_type.dart';
 import 'package:fl_picraft/features/grid/presentation/providers/grid_editor_provider.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/imported_image.dart';
@@ -32,6 +31,10 @@ class _RecordingRepo implements ExportRepository {
       StitchExportSource() || StitchRenderExportSource() => const SaveSuccess(
         location: '/tmp/test.png',
       ),
+      GridRenderExportSource(:final cellCount) => SaveSuccess(
+        location: '/tmp/test.png',
+        count: cellCount,
+      ),
       GridExportSource(:final cells) => SaveSuccess(
         location: '/tmp/test.png',
         count: cells.length,
@@ -47,21 +50,6 @@ class _RecordingRepo implements ExportRepository {
     lastPersistOnlyBytes = processed;
     lastPersistOnlyFormat = format;
     return SaveSuccess(location: '/tmp/test.png', count: processed.length);
-  }
-}
-
-/// Stand-in for the grid renderer. Returns 3 byte payloads so the
-/// dispatch test can verify the cell-count flows through to
-/// [SaveSuccess.count] without re-deriving from `gridType.cellCount`.
-class _FakeGridRenderer implements GridImageRenderer {
-  const _FakeGridRenderer();
-  @override
-  Future<List<Uint8List>> render(GridRenderRequest request) async {
-    return [
-      Uint8List.fromList(const [10]),
-      Uint8List.fromList(const [20]),
-      Uint8List.fromList(const [30]),
-    ];
   }
 }
 
@@ -100,9 +88,6 @@ void main() {
           importedImagesProvider(
             ImageImportSessionKind.grid,
           ).overrideWithValue(images),
-          gridImageRendererProvider.overrideWithValue(
-            const _FakeGridRenderer(),
-          ),
         ],
       );
     }
@@ -122,8 +107,12 @@ void main() {
       expect(repo.lastRequest!.source, isA<StitchRenderExportSource>());
     });
 
-    test('routes through GridExportSource when kind=grid', () async {
-      final container = containerWith([_fakeImage('a')]);
+    test('routes through the grid render snapshot when kind=grid', () async {
+      final photo = _fakeImage('a');
+      final container = containerWith([photo]);
+      container.read(gridEditorControllerProvider.notifier)
+        ..setGridType(GridType.g1x3)
+        ..setSpacing(7);
       addTearDown(container.dispose);
       container.read(currentExportSourceKindProvider.notifier).state =
           ExportSourceKind.grid;
@@ -134,7 +123,10 @@ void main() {
 
       expect(result, isA<SaveSuccess>());
       expect((result as SaveSuccess).count, 3);
-      expect(repo.lastRequest!.source, isA<GridExportSource>());
+      final source = repo.lastRequest!.source as GridRenderExportSource;
+      expect(source.request.sourceBytes, same(photo.bytes));
+      expect(source.request.gridType, GridType.g1x3);
+      expect(source.request.spacing, 7);
     });
 
     test('stitch kind + empty editor returns SaveFailure', () async {

@@ -14,7 +14,7 @@ abstract class ExportRepository {
   /// platform-native destination.
   ///
   /// Stitch sources return a single [SaveResult].
-  /// For [GridExportSource] returns a single aggregate result — the
+  /// A grid source returns a single aggregate result — the
   /// `count` field on [SaveSuccess] reflects how many cells were
   /// saved; any failure short-circuits and surfaces [SaveFailure].
   Future<SaveResult> exportAndSave(ExportRequest request);

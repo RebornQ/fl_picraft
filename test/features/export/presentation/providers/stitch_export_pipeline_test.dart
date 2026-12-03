@@ -9,7 +9,7 @@ import 'package:fl_picraft/features/export/domain/entities/save_result.dart';
 import 'package:fl_picraft/features/export/presentation/providers/export_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/preview_controller.dart';
 import 'package:fl_picraft/features/export/presentation/providers/preview_state.dart';
-import 'package:fl_picraft/features/export/presentation/providers/process_bytes_fn.dart';
+import 'package:fl_picraft/features/export/presentation/providers/export_renderers.dart';
 import 'package:fl_picraft/features/export/presentation/providers/processed_bytes_cache.dart';
 import 'package:fl_picraft/features/export/presentation/providers/watermark_config_provider.dart';
 import 'package:fl_picraft/features/image_import/domain/entities/image_import_session_kind.dart';
@@ -50,11 +50,6 @@ void main() {
                 watermark: watermark,
                 format: format,
                 quality: quality,
-              );
-            }),
-            processBytesFnProvider.overrideWith((ref) {
-              throw StateError(
-                'Stitch should not render from intermediate bytes.',
               );
             }),
             exportRepositoryProvider.overrideWith((ref) {

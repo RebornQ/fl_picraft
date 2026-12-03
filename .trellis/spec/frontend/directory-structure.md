@@ -368,6 +368,73 @@ drawWatermark(canvas, watermark);
 final result = encodeExportImage(canvas, format, quality: quality);
 ```
 
+### Contract for composing and saving an editor grid
+
+**Scope.** The editor sends a `GridRenderRequest` snapshot to the export
+pipeline. `lib/app/grid_export_renderer.dart` connects the grid pixel renderer
+with the shared export watermark and encoder. `GridImageRenderer.render`
+remains a direct PNG API for callers that need it, and `GridExportSource`
+continues to accept already encoded cells.
+
+**Signatures.** `GridExportJob` carries the source, watermark, format and quality
+from one export. `RenderGridExport` and `GridExportSession` define the boundary:
+
+```dart
+// RenderGridExport
+Future<List<Uint8List>> renderPreview(GridExportJob job);
+Future<GridExportSession> open(GridExportJob job);
+// GridExportSession
+Future<Uint8List> renderCell(int index);
+Future<void> close();
+```
+
+**Data contract.** Preview runs one `compute` job; on a result cache hit, save
+uses `persistOnly`. On a miss the repository opens one session lazily inside
+`BatchPersistAdapter.next(i)` and closes it in `finally`. A native session owns
+one worker for that batch; on Web the session keeps its raster on the current
+isolate. Both prepare one base crop, compose one mutable cell at a time in
+row-major order, draw the watermark, and encode the selected format once. A
+session only receives sequential pulls. Only final bytes leave the rasterizer;
+preview keeps all final bytes, and desktop/mobile pull, write and discard each
+cell. The Web adapter buffers final bytes for one ZIP.
+
+**Validation and errors.**
+
+| Condition | Result |
+| --- | --- |
+| Desktop directory choice is cancelled | No pull, no worker, no decode |
+| Base decode or worker startup fails | Preview reports an error, or the first save pull throws to the adapter |
+| A save pull or write fails | The adapter handles the failure, retains previously written native files and reports their count when applicable; Web creates no partial download |
+| The adapter returns early or completes | The repository closes the session, including on error |
+
+**Cases.** A winning preview's final bytes can be saved without re-rendering.
+An uncached nine-cell export performs one base decode and nine final encodes;
+replacement cells have their own input decode. Geometry that consumes all cell
+space keeps the requested cell count through transparent placeholders. The old
+PNG round trip converted HDR cells (except `uint16`) and unpaletted,
+multichannel cells below eight bits to `uint8`. Preserve that conversion in
+memory before watermark blending so floating-point inputs retain their previous
+appearance. Ordinary RGB and RGBA cells need no conversion.
+
+**Test assertions.** Use the production preview and cold save paths to assert
+cell order, legacy parity on representative inputs, cache reuse, PNG alpha
+and JPG backing. Compare visibly watermarked output from floating-point TIFF
+with the old PNG path to catch removal of the conversion. Exercise the native
+worker and use real adapters with fake
+persistence to check directory cancellation, partial saves and cleanup. Run
+`test/features/export/presentation/providers/grid_export_web_test.dart` on
+Chrome to exercise the real ZIP composer and compare entries with preview.
+
+**Composition example.** Keep pixel work together and let the save adapter pull:
+
+```dart
+// Wrong: encodes every cell as PNG before the adapter can even cancel.
+final cells = await gridImageRenderer.render(request);
+// Correct: first adapter pull opens the worker; the adapter controls pacing.
+final active = session ??= await renderer.open(job);
+return await active.renderCell(index);
+```
+
 ### Pattern: Batch persistence adapter per platform (3-file conditional import for web composer)
 
 > Captured from `05-21-batch-export-all`.
@@ -437,7 +504,7 @@ disappears entirely.
   `_stub.dart` + `_web.dart` (only `_web.dart` imports
   `package:archive/archive.dart`)
 - Repository delegation: `data/repositories/export_repository_impl.dart`
-  → `_exportGrid` and `persistOnly(processed.length >= 2)`
+  → `_persistGrid` for editor and encoded input, and `persistOnly` for cached batches
 
 **Required tests** (one file per adapter + one for the interface):
 

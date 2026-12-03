@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../grid/domain/entities/grid_type.dart';
+import '../../../grid/domain/usecases/grid_render_request.dart';
 import '../../../long_stitch/domain/usecases/stitch_render_request.dart';
 
 /// Source of a single stitched output or a batch of grid cells.
@@ -26,8 +28,17 @@ class StitchExportSource extends ExportSource {
   final Uint8List bytes;
 }
 
-/// Multiple cell images produced by the grid-split renderer. Each
-/// cell will be watermarked, encoded, and saved as its own file.
+/// Original grid image and layout options captured for an export.
+class GridRenderExportSource extends ExportSource {
+  const GridRenderExportSource(this.request);
+
+  final GridRenderRequest request;
+
+  int get cellCount => request.gridType.cellCount;
+}
+
+/// Already encoded cell images supplied by a caller. Each cell will be
+/// watermarked, encoded, and saved as its own file.
 class GridExportSource extends ExportSource {
   const GridExportSource(this.cells);
 
