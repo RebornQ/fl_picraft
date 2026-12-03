@@ -408,3 +408,34 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 ### Next Steps
 
 - 宫格子任务复用共享像素处理；性能验收子任务复测关闭 PNG 水印、调整无水印 JPG 画质各慢约 2.3 秒的场景，并核对内存与跨端表现。
+
+
+## Session 72: 宫格逐格单次编码与按需保存
+<!-- trellis-session: v=2 fp=655a799cc1c9cb59 -->
+
+**Date**: 2026-12-03
+**Task**: 宫格逐格单次编码与按需保存
+**Branch**: `main`
+
+### Summary
+
+宫格底图每批解码一次，每格在内存中完成裁切、圆角和水印后直接编码为最终格式。保存命中预览缓存时复用成品；冷保存按适配器请求渲染，结束后释放会话。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7f48b0a` | feat(export): 宫格导出逐格单次编码 |
+
+### Testing
+
+- [OK] 全量原生测试 664 项通过、4 项跳过；Chrome 单 ZIP 的九个条目字节与预览一致；浮点 TIFF 带水印的 PNG 和 JPG 与旧路径一致。静态分析、格式和 git diff --check 通过。
+- [OK] 同机九宫格首次预览从 1.19–1.53 秒降至 0.74–0.94 秒，各配置耗时缩短 22%–44%；关闭 PNG 水印和调整无水印 JPG 画质的单次测量分别增加 0.17 秒和 0.14 秒。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在跨端验收中复测长图与宫格设置刷新、保存、峰值内存和浏览器响应；单独核对多帧 GIF/APNG。
