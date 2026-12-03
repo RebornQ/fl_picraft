@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 74
+- **Total Sessions**: 75
 - **Last Active**: 2026-12-04
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~502 | Active |
+| `journal-2.md` | ~540 | Active |
 | `journal-1.md` | ~1997 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 75 | 2026-12-04 | 图片导出单次编码：父任务验收与归档 | `ce5305a`, `7f48b0a`, `1696a2d`, `7a2ef4a`, `a96aa51`, `cf39d93`, `d885233`, `246db3e`, `ef8fe09` | `main` |
 | 74 | 2026-12-04 | 图片导出跨端验收收尾 | `ef8fe09` | `main` |
 | 73 | 2026-12-04 | Web 九宫格内存诊断与验收记录 | `ef8fe09` | `main` |
 | 72 | 2026-12-03 | 宫格逐格单次编码与按需保存 | `7f48b0a` | `main` |

@@ -500,3 +500,41 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 ### Status
 
 [OK] **Completed**
+
+
+## Session 75: 图片导出单次编码：父任务验收与归档
+<!-- trellis-session: v=2 fp=0e6502a31f39f808 -->
+
+**Date**: 2026-12-04
+**Task**: 图片导出单次编码：父任务验收与归档
+**Branch**: `main`
+
+### Summary
+
+父任务和三个子任务均已归档。AC1–AC4 通过，AC5 按确认范围通过；Web 连续操作的短时内存峰值优化和 Android/iOS 真机相册复验不作为本次验收条件，保留原始记录。
+
+### Main Changes
+
+- 长图和九宫格在像素上完成合成、水印及格式准备，每张成品只编码一次；缓存命中时直接保存最终字节。归档后校正父任务和子任务间的链接。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ce5305a` | feat(export): 长图导出仅编码一次 |
+| `7f48b0a` | feat(export): 宫格导出逐格单次编码 |
+| `1696a2d` | perf(export): 优化不透明像素处理与 Web 宫格调度 |
+| `7a2ef4a` | test(export): 添加导出性能基准与对照记录 |
+| `a96aa51` | perf(export): 复用 Web 宫格预览底图 |
+| `cf39d93` | test(export): 补齐发布版与格式切换验收 |
+| `d885233` | perf(export): 复用原生宫格预览底图 |
+| `246db3e` | docs(export): 记录 Web 宫格裁切与内存对照 |
+| `ef8fe09` | docs(export): 记录 Web 宫格内存归因与验收进度 |
+
+### Testing
+
+- [OK] 复核既有结果：Flutter 667 项通过、5 项跳过；Chrome 功能测试 2 项、性能基准 21 项通过。本次归档检查通过。
+
+### Status
+
+[OK] **Completed**
