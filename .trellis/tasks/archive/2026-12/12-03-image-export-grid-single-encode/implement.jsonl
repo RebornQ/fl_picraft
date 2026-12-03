@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Load the Flutter project conventions and relevant specification index."}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "Preserve cross-feature boundaries, isolate-safe pixel processing and pull-based batch persistence."}
+{"file": ".trellis/spec/frontend/error-handling.md", "reason": "Preserve typed save outcomes, partial-save accounting and platform error messages."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Trace original sources, pixel processing, final bytes and persistence across boundaries."}
