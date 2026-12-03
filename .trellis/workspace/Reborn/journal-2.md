@@ -373,3 +373,38 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 ### Next Steps
 
 - None - task complete
+
+
+## Session 71: 长图导出单次编码与性能基线
+<!-- trellis-session: v=2 fp=7d1366d187aff7a9 -->
+
+**Date**: 2026-12-03
+**Task**: 长图导出单次编码与性能基线
+**Branch**: `main`
+
+### Summary
+
+长图合成和水印在同一后台任务的像素画布上完成，最后只编码一次；保存命中缓存时直接复用预览成品。
+
+### Main Changes
+
+- 拆出可复用的像素水印和最终编码入口，供长图预览、保存及后续宫格迁移使用。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ce5305a` | feat(export): 长图导出仅编码一次 |
+
+### Testing
+
+- [OK] 全量测试 651 项通过、4 项跳过；静态分析、格式和 git diff --check 通过。
+- [OK] 同一台 macOS、同一批 20 张 1080p 截图，首次预览从 13.4–19.8 秒降至 7.9–8.9 秒（对应场景缩短 38%–57%）。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 宫格子任务复用共享像素处理；性能验收子任务复测关闭 PNG 水印、调整无水印 JPG 画质各慢约 2.3 秒的场景，并核对内存与跨端表现。
