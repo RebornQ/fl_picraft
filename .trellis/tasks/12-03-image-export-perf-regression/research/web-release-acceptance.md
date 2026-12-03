@@ -164,7 +164,7 @@ The repeated PNG results and the completed JPG retry support adopting the bounde
 
 ### Reproduce the prepared-crop comparison
 
-Append this block to the Bash reproduction above. Run it from the repository root with the four `lib/` files containing `WebGridPreviewScope` and its wiring. This builds the candidate from `7a2ef4a` plus just those source changes, then compares full grids using separate Chrome processes.
+Append this block to the Bash reproduction above. Run it from the repository root with the four `lib/` files containing the grid preview scope and its wiring. This builds the candidate from `7a2ef4a` plus those grid source changes, then compares full grids using separate Chrome processes.
 
 ```bash
 candidate="$probe_root/prepared-grid"
@@ -217,3 +217,16 @@ Times are medians in milliseconds. Settings times include debounce; RSS is in Mi
 Settings medians fell 32–36% for full PNG, 10–13% for short PNG, and 29–67% for full JPG. All four short-grid settings ran without a task reaching the 50 ms reporting threshold in the candidate, versus baseline longest-task medians of 255–276 ms. The full PNG RSS median rose 14 MiB (1.2%) and the ranges overlapped; in both versions the largest stage samples were during uncached save. Short PNG fell 6 MiB. Full JPG still sampled 95 MiB (8.6%) higher at the median, in a different stage across the three candidate runs: PNG→JPG, JPG quality, and uncached save. The ranges overlap. These samples show a remaining full-JPG memory difference without identifying the responsible allocation. The test still excludes browser download completion, UI painting, and mobile browsers.
 
 To repeat this batch, build `1835d55` and `prepared-grid` as above, then call `run_case` for `grid full png`, `grid short png` and `grid full jpg`. For each case run both versions in each of three iterations, using `1835d55` first for iterations 1 and 3 and `prepared-grid` first for iteration 2. Use distinct log labels such as `direct-1` to keep the earlier comparisons.
+
+### Renderer memory diagnostic and row-copy experiment
+
+A further batch compared the original baseline, the current Web preview crop path at `cf39d93`, and an isolated crop prototype. The prototype used `Image.fromResized` and `ImageDataUint8.data.setRange` to copy the base crop and cell rows for unpaletted RGB8/RGBA8. Other pixels used the existing crop. Each full-sized JPG and PNG case ran three times per build, with rotating build order; all 18 runs ran to completion and the output counts, signatures and payload sizes matched. The diagnostic sampled the same dedicated process tree every 100 ms and split `ps` RSS at each sample into browser, GPU, renderer and other roles by process arguments. The longest observed gap was 658 ms, so short peaks could still be missed.
+
+Times are medians in milliseconds. RSS values are in MiB; each role column below is the median of that role's sum **at the total RSS peak sample** of each run.
+
+| Start format | First Ready: original → current → row copy | Cold save: original → current → row copy | Total RSS: original → current → row copy | Renderer RSS: original → current → row copy |
+| --- | ---: | ---: | ---: | ---: |
+| JPG | 2487 → 1305 → 1122 | 2149 → 1053 → 956 | 1129 (994–1168) → 1104 (1063–1310) → 1266 (1183–1296) | 785 → 764 → 925 |
+| PNG | 3851 → 1643 → 1399 | 3467 → 1215 → 1124 | 1134 (1116–1222) → 1169 (1111–1175) → 1251 (1233–1256) | 790 → 825 → 906 |
+
+Although row copy sped up the crop and export, its total and renderer RSS samples at the peak rose in both workloads. The browser and GPU role medians were nearly constant. The prototype was not adopted. In the previously shipped pipeline, the original-versus-current full JPG median moved from +95 MiB in the preceding batch to −25 MiB here, with no stable peak stage. That is evidence of variation, not proof of memory parity. The process-role split narrows the prototype difference to the renderer, but cannot attribute it to live image buffers, heap reservation or collection. A more precise renderer memory profile is still needed to explain the observed JPG variation.
