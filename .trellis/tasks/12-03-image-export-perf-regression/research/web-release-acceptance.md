@@ -230,3 +230,5 @@ Times are medians in milliseconds. RSS values are in MiB; each role column below
 | PNG | 3851 → 1643 → 1399 | 3467 → 1215 → 1124 | 1134 (1116–1222) → 1169 (1111–1175) → 1251 (1233–1256) | 790 → 825 → 906 |
 
 Although row copy sped up the crop and export, its total and renderer RSS samples at the peak rose in both workloads. The browser and GPU role medians were nearly constant. The prototype was not adopted. In the previously shipped pipeline, the original-versus-current full JPG median moved from +95 MiB in the preceding batch to −25 MiB here, with no stable peak stage. That is evidence of variation, not proof of memory parity. The process-role split narrows the prototype difference to the renderer, but cannot attribute it to live image buffers, heap reservation or collection. A more precise renderer memory profile is still needed to explain the observed JPG variation.
+
+The [renderer physical footprint follow-up](web-renderer-memory.md) samples the current release build in six new full JPG pairs, isolates the largest stage difference, and records a separate garbage collection diagnostic.
