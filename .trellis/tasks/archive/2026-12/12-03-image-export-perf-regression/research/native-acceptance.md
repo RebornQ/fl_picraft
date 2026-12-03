@@ -135,7 +135,7 @@ The long-stitch format ranges overlap and this batch did not reproduce a stable 
 
 ### Native preview crop reuse
 
-The next candidate retains the same bounded crop used by Web preview, without keeping an isolate alive. An eligible cold job returns the prepared crop along with the final bytes; a new `compute` job gets a copy of that crop when only output settings change. The existing save path stays independent. See the [grid composition contract](../../../spec/frontend/directory-structure.md#contract-for-composing-and-saving-an-editor-grid) for the key, size cap and invalidation rules.
+The next candidate retains the same bounded crop used by Web preview, without keeping an isolate alive. An eligible cold job returns the prepared crop along with the final bytes; a new `compute` job gets a copy of that crop when only output settings change. The existing save path stays independent. See the [grid composition contract](../../../../../spec/frontend/directory-structure.md#contract-for-composing-and-saving-an-editor-grid) for the key, size cap and invalidation rules.
 
 In three pairs against `cf39d93`, using the same grid fixture and the filters above restricted to grid, all output byte totals matched. Times include debounce and are medians (range) in milliseconds:
 

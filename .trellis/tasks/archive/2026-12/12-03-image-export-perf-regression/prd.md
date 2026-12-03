@@ -1,6 +1,6 @@
 # 导出性能对照与跨端回归验收
 
-依赖 [长图](../archive/2026-12/12-03-image-export-stitch-single-encode/prd.md) 与 [宫格](../archive/2026-12/12-03-image-export-grid-single-encode/prd.md) 两个子任务。用改造前基线验收 [父任务](../12-03-image-export-single-encode/prd.md) AC1–AC5，并交付可重跑的结论。
+依赖 [长图](../12-03-image-export-stitch-single-encode/prd.md) 与 [宫格](../12-03-image-export-grid-single-encode/prd.md) 两个子任务。用改造前基线验收 [父任务](../../../12-03-image-export-single-encode/prd.md) AC1–AC5，并交付可重跑的结论。
 
 - [x] 使用一致的素材、配置、构建模式和设备对比冷预览、设置刷新、保存命中与未命中、采样峰值内存。已记录 macOS Profile、桌面实写、原生 PNG/JPG 格式切换、Chrome 调试版与发布版；Web 另测主线程长任务。浏览器 RSS 是 Chrome 进程树采样，包含共享页和引擎开销，无法当作应用独占峰值。
 - [x] 验证成品、预览字节和大小、快速设置切换、缓存命中、取消和部分失败。Chrome 验证 ZIP 条目的顺序与预览字节，并在切换设置、编辑及重新进入时逐格与冷渲染比较。
