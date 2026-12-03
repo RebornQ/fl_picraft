@@ -1,3 +1,8 @@
+[mcp_servers.dart]
+type = "stdio"
+command = "dart"
+args = ["mcp-server", "--force-roots-fallback"]
+
 # Project-scoped Codex defaults for Trellis workflows.
 # Codex merges this layer after the user-level config when the project
 # is marked as a trusted project. To trust this project, add it under
