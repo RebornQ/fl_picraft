@@ -1,6 +1,6 @@
 # 宫格逐格单次编码与按需保存
 
-依赖 [长图和共享原语](../12-03-image-export-stitch-single-encode/prd.md)，对应 [父任务](../../../12-03-image-export-single-encode/prd.md) R1–R4。每批只解码一份底图，每格产出最终 PNG 或 JPG。预览一次生成全部最终字节，冷保存按适配器的节奏生成。
+依赖 [长图和共享原语](../12-03-image-export-stitch-single-encode/prd.md)，对应 [父任务](../12-03-image-export-single-encode/prd.md) R1–R4。每批只解码一份底图，每格产出最终 PNG 或 JPG。预览一次生成全部最终字节，冷保存按适配器的节奏生成。
 
 - [x] 九宫格九份成品只做九次最终编码，没有中间 PNG；覆盖有无水印、PNG/JPG、拖动缩放后的裁切、替换图与占位格。
 - [x] 总数量、从左到右从上到下的顺序、透明度、最终画质和预览缓存行为保持兼容。

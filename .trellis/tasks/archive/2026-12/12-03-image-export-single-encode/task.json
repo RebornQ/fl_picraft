@@ -1,0 +1,30 @@
+{
+  "id": "image-export-single-encode",
+  "name": "image-export-single-encode",
+  "title": "消除图片合成导出的重复编解码",
+  "description": "让长图和宫格在内存中完成合成与水印，每个产物只编码一次，缩短导出预览等待。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "Reborn",
+  "assignee": "Reborn",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-04",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-03-image-export-stitch-single-encode",
+    "12-03-image-export-grid-single-encode",
+    "12-03-image-export-perf-regression"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
