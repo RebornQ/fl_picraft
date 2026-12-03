@@ -474,3 +474,29 @@ Added canSaveProvider combining (preview is PreviewReady) + !isSaving + canExpor
 
 - 定位格式切换与水印阶段的临时分配点，减少连续操作的峰值；使用无主动回收的发布版探针复测。
 - 在 Android/iOS 真机复验相册保存；已通过的 iOS 模拟器结果单独保留。
+
+
+## Session 74: 图片导出跨端验收收尾
+<!-- trellis-session: v=2 fp=32a9e7c5e3485b85 -->
+
+**Date**: 2026-12-04
+**Task**: 图片导出跨端验收收尾
+**Branch**: `main`
+
+### Summary
+
+按用户确认，本次收尾不再追踪 Web 连续操作后的短时内存峰值优化，也不要求 Android 和 iOS 真机复验相册保存。归档清单保留两项未完成的事实；两项均未标作通过。
+
+### Main Changes
+
+- 导出性能对照与跨端回归验收子任务已归档。保留第 73 次会话的诊断结果及 iOS 模拟器验收记录。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ef8fe09` | docs(export): 记录 Web 宫格内存归因与验收进度 |
+
+### Status
+
+[OK] **Completed**
